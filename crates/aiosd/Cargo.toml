@@ -1,0 +1,18 @@
+[package]
+name = "aiosd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AIOS supervisor daemon: init-style process that hosts the tool bus and the agent loop."
+
+[[bin]]
+name = "aiosd"
+path = "src/main.rs"
+
+[dependencies]
+aios-core.workspace = true
+aios-host-linux.workspace = true
+aios-agent.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true

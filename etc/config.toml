@@ -1,0 +1,21 @@
+# AIOS supervisor configuration
+[agent]
+# Any OpenAI-compatible endpoint (llama.cpp server, Ollama, LM Studio...).
+# Leave base_url empty to run with the built-in offline planner.
+base_url = ""            # e.g. "http://127.0.0.1:11434/v1"
+model = "qwen2.5:7b"
+temperature = 0.2
+max_steps = 8
+jail_root = ""           # empty => the whole AIOS workspace dir
+fs_max_read_bytes = 262144
+exec_timeout_ms = 5000
+exec_max_output_bytes = 16384
+exec_max_mem_mb = 1024
+
+[serve]
+bind = "127.0.0.1:9810"
+ipc_token = ""           # set a secret to enable the IPC endpoint at all
+ipc_allow_exec = false   # ipc actors are read-only by default
+
+exec_allow = ["ls", "cat", "head", "tail", "wc", "sort", "grep", "find",
+              "echo", "date", "uptime", "df", "du", "free"]

@@ -1,0 +1,12 @@
+//! aios-agent: the supervisor loop. In AIOS the agent is not an app
+//! running on the OS — it IS the init process: intent in, syscalls out.
+
+pub mod client;
+pub mod error;
+pub mod planner;
+pub mod runner;
+
+pub use client::{ChatMessage, FunctionCall, LlmConfig, ToolCall};
+pub use error::AgentError;
+pub use planner::offline;
+pub use runner::{openai_tools, run_turn, TurnReport};

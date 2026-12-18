@@ -1,0 +1,37 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// A capability is a coarse, auditable unit of authority. Grants are
+/// upper bounds: a call is only allowed if its requested capability
+/// fits inside some grant the actor holds (see `policy::covers`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Capability {
+    /// File access confined to a canonical jail root.
+    Fs {
+        root: String,
+        read: bool,
+        write: bool,
+    },
+    /// Program execution: only these argv[0] values, within these bounds.
+    Exec {
+        allow: Vec<String>,
+        timeout_ms: u64,
+        max_output_bytes: u64,
+    },
+    /// Read-only kernel/system telemetry.
+    SysInfo,
+}
+
+/// Self-describing registration a tool provides to the bus.
+/// This is what the LLM sees as its "syscall table".
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolManifest {
+    pub name: String,
+    pub description: String,
+    /// JSON Schema for the arguments object.
+    pub input_schema: Value,
+    /// Maximum capability envelope this tool could ever request.
+    /// Per-call enforcement uses `Tool::required_for`.
+    pub max_use: Vec<Capability>,
+}
