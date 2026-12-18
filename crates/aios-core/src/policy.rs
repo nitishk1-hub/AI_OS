@@ -39,6 +39,7 @@ fn covers(granted: &Capability, req: &Capability) -> bool {
     use Capability::*;
     match (granted, req) {
         (SysInfo, SysInfo) => true,
+        (Addon { name: g }, Addon { name: r }) => g == "*" || g == r,
         (Memory { read: g_read, write: g_write }, Memory { read: r_read, write: r_write }) => {
             (!r_read || *g_read) && (!r_write || *g_write)
         }

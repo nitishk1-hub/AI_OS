@@ -1,0 +1,6 @@
+# Environment for reproducible builds across shells/sessions.
+# Needed by llama-cpp-sys-2's bindgen step (libclang without clang's own
+# headers on this host): point it at libclang and at GCC's C headers.
+[env]
+LIBCLANG_PATH = "/usr/lib/x86_64-linux-gnu"
+BINDGEN_EXTRA_CLANG_ARGS = "-isystem /usr/lib/gcc/x86_64-linux-gnu/15/include"

@@ -6,6 +6,8 @@ members = [
     "crates/aios-agent",
     "crates/aios-memory",
     "crates/aios-services",
+    "crates/aios-brain",
+    "crates/aios-growth",
     "crates/aiosd",
 ]
 
@@ -20,6 +22,8 @@ aios-host-linux = { path = "crates/aios-host-linux" }
 aios-agent = { path = "crates/aios-agent" }
 aios-memory = { path = "crates/aios-memory" }
 aios-services = { path = "crates/aios-services" }
+aios-brain = { path = "crates/aios-brain" }
+aios-growth = { path = "crates/aios-growth" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -27,3 +31,11 @@ libc = "0.2"
 ureq = { version = "2", features = ["json"] }
 toml = "0.8"
 sha2 = "0.10"
+
+# Max-Rust, max-performance policy for the release build of the OS core.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = true
+panic = "unwind"

@@ -16,11 +16,17 @@ use aios_agent::client::LlmConfig;
 use aios_agent::planner;
 use aios_agent::runner::{run_turn, TurnReport};
 use aios_agent::scheduler::{EndpointSpec, InferTool, Scheduler};
-use aios_agent::ChatMessage;
+use aios_agent::{run_turn_native, ChatMessage, NativeItem};
 use aios_core::{clip, Audit, Capability, Invocation, Policy, ToolBus};
 use aios_host_linux::{ExecTool, FsTool, SysInfoTool};
 use aios_memory::{Embedder, MemoryTool, Store};
 use aios_services::{grant_for, run_service, Service, ServiceStore, SvcTool};
+use aios_growth::{reflect, AddonCallTool, AppTool, GrowthStore, GrowthTool, Ingestor, runner::HEAL_AFTER};
+
+mod jarvis;
+mod native_bridge;
+use jarvis::VoiceCfg;
+use native_bridge::{BrainCfg, NativeBridge};
 
 // ---------------------------------------------------------------- config
 
@@ -31,10 +37,59 @@ struct Config {
     memory: MemoryCfg,
     services: ServicesCfg,
     serve: ServeCfg,
+    brain: BrainSec,
+    voice: VoiceSec,
+    growth: GrowthSec,
+    learning: LearnSec,
     #[serde(default)]
     endpoints: Vec<EndpointCfg>,
     #[serde(default = "default_allow")]
     exec_allow: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct BrainSec {
+    enabled: bool,
+    model_path: String,
+    n_ctx: u32,
+    max_tokens: u32,
+    temperature: f32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct VoiceSec {
+    python: String,
+    whisper_model: String,
+    record_secs: u64,
+    tts_enabled: bool,
+    piper_voice: String,
+    gender: String,
+}
+
+impl Default for BrainSec {
+    fn default() -> Self {
+        BrainSec {
+            enabled: false,
+            model_path: String::new(),
+            n_ctx: 4096,
+            max_tokens: 480,
+            temperature: 0.4,
+        }
+    }
+}
+impl Default for VoiceSec {
+    fn default() -> Self {
+        VoiceSec {
+            python: "/home/cyber/.local/share/opencode/document-tools/venv/bin/python".into(),
+            whisper_model: "base.en".into(),
+            record_secs: 5,
+            tts_enabled: false,
+            piper_voice: String::new(), // empty => derived from gender
+            gender: "girl".into(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,6 +172,27 @@ impl Default for ServicesCfg {
 impl Default for ServeCfg {
     fn default() -> Self { ServeCfg { bind: "127.0.0.1:9810".into(), ipc_token: String::new(), ipc_allow_exec: false } }
 }
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct GrowthSec {
+    autonomous: bool,
+    allow_python: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct LearnSec {
+    reflect_at_boot: bool,
+    reflect_threshold: usize,
+}
+
+impl Default for GrowthSec {
+    fn default() -> Self { GrowthSec { autonomous: true, allow_python: false } }
+}
+impl Default for LearnSec {
+    fn default() -> Self { LearnSec { reflect_at_boot: true, reflect_threshold: 150 } }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -124,6 +200,10 @@ impl Default for Config {
             memory: MemoryCfg::default(),
             services: ServicesCfg::default(),
             serve: ServeCfg::default(),
+            brain: BrainSec::default(),
+            voice: VoiceSec::default(),
+            growth: GrowthSec::default(),
+            learning: LearnSec::default(),
             endpoints: Vec::new(),
             exec_allow: default_allow(),
         }
@@ -162,6 +242,10 @@ struct Os {
     svc_store: Arc<ServiceStore>,
     audit: Arc<Audit>,
     exec_tier: &'static str,
+    bridge: Option<Mutex<NativeBridge>>,
+    voice: VoiceCfg,
+    growth_store: Arc<GrowthStore>,
+    memory_store: Arc<aios_memory::Store>,
 }
 
 fn endpoint_specs(cfg: &Config) -> Vec<EndpointSpec> {
@@ -184,6 +268,20 @@ fn endpoint_specs(cfg: &Config) -> Vec<EndpointSpec> {
             model: cfg.agent.model.clone(),
             kind: "local".into(),
             priority: 0,
+        });
+    }
+    // v5: the in-process brain is an endpoint too — no server involved.
+    let model_path = {
+        let p = PathBuf::from(&cfg.brain.model_path);
+        if p.is_absolute() { p } else { workspace().join(p) }
+    };
+    if cfg.brain.enabled && model_path.exists() {
+        specs.push(EndpointSpec {
+            name: "native".into(),
+            base_url: "native://in-process".into(),
+            model: model_path.to_string_lossy().to_string(),
+            kind: "local".into(),
+            priority: 1,
         });
     }
     specs
@@ -245,7 +343,7 @@ fn boot() -> Result<Os, String> {
     let sched = Arc::new(Mutex::new(Scheduler::new(endpoint_specs(&cfg), cfg.agent.probe_timeout_ms)));
 
     // --- bus ---
-    let mut bus = ToolBus::new(policy, Arc::clone(&audit));
+    let bus = ToolBus::new(policy, Arc::clone(&audit));
     let exec = ExecTool::new(
         cfg.exec_allow.clone(),
         cfg.agent.exec_timeout_ms,
@@ -264,12 +362,136 @@ fn boot() -> Result<Os, String> {
     bus.register(Arc::new(exec));
     bus.register(Arc::new(SysInfoTool));
     if cfg.memory.enabled {
-        bus.register(Arc::new(MemoryTool::new(store, embedder)));
+        bus.register(Arc::new(MemoryTool::new(Arc::clone(&store), embedder)));
     }
     bus.register(Arc::new(SvcTool::new(Arc::clone(&svc_store))));
     bus.register(Arc::new(InferTool::new(Arc::clone(&sched))));
 
-    let os = Os { cfg, bus: Arc::new(bus), jail: jail_canon, sched, svc_store, audit, exec_tier };
+    let bus = Arc::new(bus);
+
+    // v6: growth layer — hot organs, hooks, live registration, boot heal
+    let growth_store = Arc::new(
+        GrowthStore::open(&root.join("var/growth"), cfg.growth.allow_python, cfg.growth.autonomous)
+            .map_err(|e| e.to_string())?,
+    );
+    let ingestor = Arc::new(Ingestor::new(&root.join("var/apps"), false, cfg.growth.allow_python));
+    let growth_tool = GrowthTool::new(Arc::clone(&growth_store), Arc::clone(&ingestor), Some(Arc::clone(&store)));
+    {
+        let bus2 = Arc::clone(&bus);
+        let store2 = Arc::clone(&growth_store);
+        let mem2 = Arc::clone(&store);
+        growth_tool.set_hook(Box::new(move |addon, live| {
+            if live {
+                if let Some((a, bin)) = store2.load_live(&addon.name) {
+                    register_addon(&bus2, &store2, &mem2, a, bin);
+                }
+            } else {
+                bus2.unregister(&format!("addon.{}", addon.name));
+            }
+        }));
+        let bus3 = Arc::clone(&bus);
+        let apps3 = root.join("var/apps");
+        growth_tool.set_app_hook(Box::new(move |app, live| {
+            if live {
+                bus3.register(Arc::new(AppTool::new(app.clone(), &apps3)));
+                for actor in ["agent", "cli", "ipc"] {
+                    bus3.grant(actor, Capability::Addon { name: format!("app.{}", app.name) });
+                }
+            } else {
+                bus3.unregister(&format!("app.{}", app.name));
+            }
+        }));
+    }
+    bus.register(growth_tool);
+
+    // re-register ingested apps on boot
+    let mut app_notes = Vec::new();
+    for app in ingestor.list() {
+        if app.run.is_empty() {
+            continue;
+        }
+        os_register_app(&bus, &app, &root.join("var/apps"));
+        app_notes.push(app.name);
+    }
+    if !app_notes.is_empty() {
+        eprintln!("aiosd: apps online — {}", app_notes.join(", "));
+    }
+
+    let mut heal_notes = Vec::new();
+    for (addon, bin) in growth_store.list_live() {
+        if growth_store.read_state_fails(&addon.name) >= HEAL_AFTER {
+            match growth_store.rollback(&addon.name) {
+                Ok(bin) => {
+                    heal_notes.push(format!("{}: auto-rolled-back after failures", addon.name));
+                    register_addon(&bus, &growth_store, &store, addon, bin);
+                }
+                Err(_) => {
+                    let _ = growth_store.quarantine(&addon.name);
+                    heal_notes.push(format!("{}: quarantined (unrecoverable)", addon.name));
+                }
+            }
+        } else {
+            match aios_growth::run_once(&addon, &bin, &json!({"__health": true}), 3_000) {
+                Ok(_) => register_addon(&bus, &growth_store, &store, addon, bin),
+                Err(e) => {
+                    let _ = growth_store.quarantine(&addon.name);
+                    heal_notes.push(format!("{}: boot health probe failed, quarantined ({})", addon.name, clip(e, 60)));
+                }
+            }
+        }
+    }
+    if !heal_notes.is_empty() {
+        eprintln!("aiosd: boot heal — {}", heal_notes.join("; "));
+    }
+
+    let os = Os {
+        bridge: if cfg.brain.enabled {
+            let p = PathBuf::from(&cfg.brain.model_path);
+            let p = if p.is_absolute() { p } else { root.join(&cfg.brain.model_path) };
+            if p.exists() {
+                 Some(Mutex::new(NativeBridge::new(BrainCfg {
+                     enabled: true,
+                     model_path: p.to_string_lossy().to_string(),
+                     n_ctx: cfg.brain.n_ctx,
+                     max_tokens: cfg.brain.max_tokens,
+                     temperature: cfg.brain.temperature,
+                 })))
+            } else {
+                None
+            }
+        } else {
+            None
+        },
+        voice: VoiceCfg {
+            python: {
+                let p = &cfg.voice.python;
+                if std::path::Path::new(p).is_absolute() { p.clone() } else { root.join(p).to_string_lossy().to_string() }
+            },
+            whisper_model: cfg.voice.whisper_model.clone(),
+            record_secs: cfg.voice.record_secs,
+            tts_enabled: cfg.voice.tts_enabled,
+            // the user picks the voice persona; nobody else decides
+            piper_voice: if cfg.voice.piper_voice.is_empty() {
+                let v = match cfg.voice.gender.as_str() {
+                    "guy" | "male" => "en_US-ryan-high.onnx",
+                    _ => "en_US-lessac-medium.onnx",
+                };
+                root.join("var/voices").join(v).to_string_lossy().to_string()
+            } else {
+                cfg.voice.piper_voice.clone()
+            },
+            gender: cfg.voice.gender.clone(),
+        },
+        cfg,
+        bus: Arc::clone(&bus),
+        jail: jail_canon,
+        sched,
+        svc_store,
+        audit,
+        exec_tier,
+        growth_store,
+        memory_store: store,
+    };
 
     // v4: run approved services at boot (each under its own narrower grants)
     if os.cfg.services.run_at_boot {
@@ -288,7 +510,46 @@ fn boot() -> Result<Os, String> {
         }
     }
 
+    // v6: reflect on accumulated activity when enough new journal lines exist
+    if os.cfg.learning.reflect_at_boot {
+        let journal = root.join("var/audit.jsonl");
+        let lines = std::fs::read_to_string(&journal).map(|s| s.lines().count()).unwrap_or(0);
+        let since = std::fs::read_to_string(root.join("var/.cache/reflect.cursor"))
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        if lines.saturating_sub(since) >= os.cfg.learning.reflect_threshold {
+            match reflect(&root, &os.memory_store, &journal, Some(&os.svc_store)) {
+                Ok(r) => eprintln!(
+                    "aiosd: reflected {} journal entries — {} lessons, {} preferences, candidates: {:?}",
+                    r.scanned, r.lessons, r.preferences, r.candidates
+                ),
+                Err(e) => eprintln!("aiosd: reflect failed: {e}"),
+            }
+        }
+    }
+
     Ok(os)
+}
+
+fn register_addon(
+    bus: &ToolBus,
+    store: &Arc<GrowthStore>,
+    mem: &Arc<aios_memory::Store>,
+    addon: aios_growth::Addon,
+    bin: PathBuf,
+) {
+    bus.register(AddonCallTool::new(addon.clone(), bin, Arc::clone(store), Some(Arc::clone(mem))));
+    for actor in ["agent", "cli", "ipc"] {
+        bus.grant(actor, Capability::Addon { name: addon.name.clone() });
+    }
+}
+
+fn os_register_app(bus: &ToolBus, app: &aios_growth::App, apps_root: &std::path::Path) {
+    bus.register(Arc::new(AppTool::new(app.clone(), apps_root)));
+    for actor in ["agent", "cli", "ipc"] {
+        bus.grant(actor, Capability::Addon { name: format!("app.{}", app.name) });
+    }
 }
 
 // ---------------------------------------------------------------- intent routing
@@ -333,6 +594,34 @@ fn run_intent(os: &Os, history: &mut Vec<ChatMessage>, intent: &str) -> TurnRepo
         if let Some(ctx) = &mctx {
             eff_intent = format!("[recalled OS memory — context only]\n{ctx}\n\n[intent]\n{intent}");
         }
+        let mark = history.len();
+        // v5: in-process brain endpoint — no HTTP at all
+        if ep.spec.base_url.starts_with("native://") {
+            let attempt = (|| -> Result<TurnReport, aios_agent::AgentError> {
+                let b = os.bridge.as_ref().ok_or_else(|| aios_agent::AgentError::Brain("bridge disabled".into()))?;
+                let mut br = b.lock().map_err(|e| aios_agent::AgentError::Brain(e.to_string()))?;
+                let mut items: Vec<NativeItem> = history
+                    .iter()
+                    .filter(|m| m.role != "system" && m.role != "tool" && m.tool_calls.is_none())
+                    .map(|m| NativeItem { role: m.role.clone(), content: m.content.clone().unwrap_or_default() })
+                    .collect();
+                run_turn_native(&mut *br, &os.bus, "agent", &os.jail.display().to_string(), os.cfg.agent.max_steps, &mut items, &eff_intent)
+            })();
+            match attempt {
+                Ok(rep) => {
+                    history.push(ChatMessage { role: "user".into(), content: Some(intent.to_string()), tool_calls: None, tool_call_id: None });
+                    history.push(ChatMessage { role: "assistant".into(), content: Some(rep.answer.clone()), tool_calls: None, tool_call_id: None });
+                    return rep;
+                }
+                Err(e) => {
+                    history.truncate(mark);
+                    eprintln!("aiosd: native brain failed ({e})");
+                    os.sched.lock().unwrap().mark_failed(&ep.spec.name);
+                    down.push(ep.spec.name.clone());
+                    continue;
+                }
+            }
+        }
         let lcfg = llm_for(&ep);
         let mark = history.len();
         match run_turn(&os.bus, &lcfg, "agent", os.cfg.agent.max_steps, history, &os.jail.display().to_string(), &eff_intent) {
@@ -360,11 +649,13 @@ fn boot_banner(os: &Os) -> String {
     let sched = os.sched.lock().unwrap();
     let up: Vec<&str> = sched.endpoints.iter().filter(|e| e.available).map(|e| e.spec.name.as_str()).collect();
     let mode = if up.is_empty() { "offline planner (no endpoints up)".to_string() } else { format!("model loop via {}", up.join(", ")) };
+    let brain = if os.bridge.is_some() { " in-process" } else { "" };
     format!(
-        "aiosd: jail={} sandbox={} inference={}",
+        "aiosd: jail={} sandbox={} inference={} brain={}",
         os.jail.display(),
         os.exec_tier,
-        mode
+        mode,
+        if brain.is_empty() { "remote/endpoints only" } else { "NATIVE (loaded on demand)" }
     )
 }
 
@@ -420,6 +711,33 @@ embed_model = ""
 run_at_boot = true
 allow_self_approve = false   # keep false: agent proposes, admin approves
 
+# v5: in-process intelligence — the OS thinks in its own binary.
+# No Ollama, no server, no HTTP. kind auto-registers as endpoint "native".
+[brain]
+enabled = false
+model_path = ""              # e.g. "var/models/qwen2.5-1.5b-instruct-q4km.gguf"
+n_ctx = 4096
+max_tokens = 480
+temperature = 0.4
+
+# v5: voice (Jarvis loop): arecord -> faster-whisper -> bus -> piper
+[voice]
+python = "var/voice-venv/bin/python"   # dedicated voice venv (faster-whisper + piper)
+whisper_model = "base.en"
+record_secs = 5
+tts_enabled = true
+piper_voice = ""             # empty => chosen by gender (var/voices/*)
+gender = "girl"              # girl | guy — always the user's choice (aiosd voice girl|guy)
+
+# v6: self-reconfiguration — the OS grows compiled Rust organs at runtime.
+[growth]
+autonomous = true      # healthy self-written add-ons auto-approve; false = admin gate
+allow_python = false   # rare-case escape hatch; off by default (max-Rust policy)
+
+[learning]
+reflect_at_boot = true
+reflect_threshold = 150   # new audit lines before boot-time reflection runs
+
 [serve]
 bind = "127.0.0.1:9810"
 ipc_token = ""           # set a secret to enable the IPC endpoint at all
@@ -455,13 +773,36 @@ fn load_history() -> Vec<ChatMessage> {
         .unwrap_or_default()
 }
 
-fn save_history(history: &[ChatMessage]) {
-    let text_only: Vec<&ChatMessage> = history
+fn save_history(history: &mut Vec<ChatMessage>) {
+    let cleaned: Vec<ChatMessage> = history
         .iter()
-        .filter(|m| m.role == "user" || (m.role == "assistant" && m.tool_calls.is_none() && m.content.is_some()))
+        .filter_map(|m| {
+            let c = m.content.clone().unwrap_or_default();
+            if m.role == "user" {
+                if c.starts_with("[system note]") {
+                    return None; // nudge scaffolding must not persist
+                }
+                let c = match c.find("[user said]\n") {
+                    Some(i) => c[i + "[user said]\n".len()..].to_string(),
+                    None => c,
+                };
+                Some(ChatMessage { role: "user".into(), content: Some(c), tool_calls: None, tool_call_id: None })
+            } else if m.role == "assistant" && m.tool_calls.is_none() {
+                // never persist apology/no-action turns: small models mimic
+                // their own failures from history
+                if c.contains("I'm sorry") || c.contains("cannot proceed") || c.starts_with("[") {
+                    return None;
+                }
+                Some(ChatMessage { role: "assistant".into(), content: Some(c), tool_calls: None, tool_call_id: None })
+            } else {
+                None
+            }
+        })
         .collect();
-    let tail = &text_only[text_only.len().saturating_sub(16)..];
-    let _ = std::fs::write(history_path(), serde_json::to_vec_pretty(tail).unwrap_or_default());
+    let tail: Vec<ChatMessage> = cleaned.into_iter().rev().take(16).collect::<Vec<_>>().into_iter().rev().collect();
+    // sanitize the live in-memory copy too, so one session doesn't accumulate scaffolding
+    *history = tail.clone();
+    let _ = std::fs::write(history_path(), serde_json::to_vec_pretty(&tail).unwrap_or_default());
 }
 
 fn cmd_chat(os: &Os, intent: &str) {
@@ -469,7 +810,7 @@ fn cmd_chat(os: &Os, intent: &str) {
     let mut history = load_history();
     let rep = run_intent(os, &mut history, intent);
     print_report(rep);
-    save_history(&history);
+    save_history(&mut history);
 }
 
 fn cmd_repl(os: &Os) -> Result<(), String> {
@@ -497,7 +838,7 @@ fn cmd_repl(os: &Os) -> Result<(), String> {
             _ => {
                 let rep = run_intent(os, &mut history, t);
                 print_report(rep);
-                save_history(&history);
+                save_history(&mut history);
             }
         }
     }
@@ -620,6 +961,32 @@ fn cmd_demo(os: &Os) -> Result<(), String> {
     let rep = os.bus.call(Invocation { actor: "agent".into(), tool: "infer".into(), args: json!({"op": "probe"}) });
     println!("{}", clip(rep.result.to_string(), 600));
 
+    println!("\n=== v6 growth layer (self-reconfiguration + self-healing + learning) ===");
+    let source = aios_growth::model::ADDON_SKELETON;
+    let rep = os.bus.call(Invocation {
+        actor: "agent".into(),
+        tool: "growth".into(),
+        args: json!({
+            "op": "propose", "name": "wordcount",
+            "description": "counts words and chars in a text field",
+            "source": source,
+            "input_hint": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        }),
+    });
+    println!("growth propose: {}", clip(rep.result.to_string(), 220));
+    let rep = os.bus.call(Invocation {
+        actor: "agent".into(),
+        tool: "addon.wordcount".into(),
+        args: json!({"text": "the grown organ sees ten words here"}),
+    });
+    println!("addon.wordcount: {}", clip(rep.result.to_string(), 200));
+    let rep = os.bus.call(Invocation { actor: "agent".into(), tool: "growth".into(), args: json!({"op": "status"}) });
+    println!("growth status: {}", clip(rep.result.to_string(), 260));
+    match reflect(&os.jail, &os.memory_store, &workspace().join("var/audit.jsonl"), Some(&os.svc_store)) {
+        Ok(r) => println!("reflect: {} entries scanned, {} lessons, {} preferences, candidates: {:?}", r.scanned, r.lessons, r.preferences, r.candidates),
+        Err(e) => println!("reflect: {e}"),
+    }
+
     println!("\n(last intents above are policy probes: jail escapes must be denied)");
     Ok(())
 }
@@ -674,6 +1041,220 @@ fn cmd_serve(os: &Os) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_brain(os: &Os, args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    let Some(bridge) = &os.bridge else {
+        return Err("aiosd: no in-process brain — set [brain] enabled=true and model_path in etc/config.toml".into());
+    };
+    match sub {
+        "status" => {
+            println!("{}", serde_json::to_string_pretty(&bridge.lock().unwrap().status_json()).unwrap());
+            Ok(())
+        }
+        "ask" => {
+            let prompt = if args.len() > 1 { args[1..].join(" ") } else { "Introduce yourself in one short sentence.".into() };
+            let t0 = std::time::Instant::now();
+            let out = bridge.lock().unwrap().ask(&prompt).map_err(|e| format!("aiosd: {e}"))?;
+            println!("{out}\n\n[{} words in {:.1}s — inference in-process, no server]", out.split_whitespace().count(), t0.elapsed().as_secs_f64());
+            Ok(())
+        }
+        other => Err(format!("usage: aiosd brain <status|ask PROMPT...> (got '{other}')")),
+    }
+}
+
+fn cmd_jarvis(os: &Os, mode: Option<&str>) -> Result<(), String> {
+    // modes: (default) one utterance from mic | loop | text | file <path>
+    match mode {
+        Some("text") => return cmd_jarvis_text(os),
+        Some("file") => {
+            let path = workspace().join("var/.cache/utterance.wav");
+            return cmd_jarvis_file(os, &path);
+        }
+        Some(m) if m.ends_with(".wav") => return cmd_jarvis_file(os, std::path::Path::new(m)),
+        _ => {}
+    }
+    let loop_mode = mode == Some("loop");
+    let script = jarvis::ensure_stt_script(&workspace()).map_err(|e| e.to_string())?;
+    let wav = workspace().join("var/.cache/utterance.wav");
+    let mut history = load_history();
+    println!("{}", boot_banner(os));
+    println!("jarvis: ears on ({:?} stt, {}s captures). say 'exit' or 'stop listening' to quit.", os.voice.whisper_model, os.voice.record_secs);
+    loop {
+        eprintln!("🎙 listening {}s...", os.voice.record_secs);
+        if let Err(e) = jarvis::capture(&os.voice, &wav) {
+            eprintln!("aiosd: mic unavailable here ({e}).");
+            eprintln!("aiosd: fallback -> text mode (same persona, type instead of speak):");
+            return cmd_jarvis_text(os);
+        }
+        let text = jarvis::stt(&os.voice, &script, &wav)?;
+        if text.is_empty() {
+            jarvis::speak(&os.voice, "I did not catch that.");
+            if !loop_mode { return Ok(()); }
+            continue;
+        }
+        println!("you said: {text}");
+        if text.to_lowercase().contains("stop listening") || text.to_lowercase() == "exit" {
+            jarvis::speak(&os.voice, "Standing by.");
+            return Ok(());
+        }
+        let framed = jarvis::frame_intent(&text, &os.voice.gender);
+        if let Some((tone, _)) = jarvis::emotional_frame(&text) {
+            println!("(tone: {tone})");
+        }
+        let rep = run_intent(os, &mut history, &framed);
+        for line in &rep.trace {
+            println!("  {line}");
+        }
+        jarvis::speak(&os.voice, &rep.answer);
+        save_history(&mut history);
+        if !loop_mode {
+            return Ok(());
+        }
+    }
+}
+
+fn cmd_jarvis_file(os: &Os, wav: &std::path::Path) -> Result<(), String> {
+    let script = jarvis::ensure_stt_script(&workspace()).map_err(|e| e.to_string())?;
+    let text = jarvis::stt(&os.voice, &script, wav)?;
+    println!("audio said: {text}");
+    let framed = jarvis::frame_intent(&text, &os.voice.gender);
+    let mut history = load_history();
+    let rep = run_intent(os, &mut history, &framed);
+    for line in &rep.trace {
+        println!("  {line}");
+    }
+    jarvis::speak(&os.voice, &rep.answer);
+    save_history(&mut history);
+    Ok(())
+}
+
+fn cmd_jarvis_text(os: &Os) -> Result<(), String> {
+    println!("{}", boot_banner(os));
+    println!("jarvis (text mode, persona='{}'): type; 'exit' to quit.", os.voice.gender);
+    let stdin = std::io::stdin();
+    let mut history = load_history();
+    loop {
+        print!("you> ");
+        std::io::stdout().flush().ok();
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+            break;
+        }
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if matches!(t.to_lowercase().as_str(), "exit" | "quit") {
+            jarvis::speak(&os.voice, "Standing by.");
+            break;
+        }
+        let framed = jarvis::frame_intent(t, &os.voice.gender);
+        if let Some((tone, _)) = jarvis::emotional_frame(t) {
+            eprintln!("(tone: {tone})");
+        }
+        let rep = run_intent(os, &mut history, &framed);
+        for l in &rep.trace {
+            eprintln!("  {l}");
+        }
+        jarvis::speak(&os.voice, &rep.answer);
+        save_history(&mut history);
+    }
+    Ok(())
+}
+
+fn cmd_growth(os: &Os, args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    match sub {
+        "status" => {
+            let live = os.growth_store.list_live();
+            println!(
+                "growth: autonomous={} python={} live={} pending={:?}",
+                os.cfg.growth.autonomous,
+                os.cfg.growth.allow_python,
+                live.len(),
+                os.growth_store.list_pending()
+            );
+            for (a, _b) in &live {
+                println!("  {:<16} fails={} desc={}", a.name, os.growth_store.read_state_fails(&a.name), clip(a.description.clone(), 60));
+            }
+            for p in os.growth_store.list_pending() {
+                println!("  pending: {p} (aiosd growth approve {p})");
+            }
+            Ok(())
+        }
+        "approve" => {
+            let n = args.get(1).ok_or("usage: aiosd growth approve NAME")?;
+            let _ = os.growth_store.approve(n).map_err(|e| format!("aiosd: {e}"))?;
+            let (addon, bin) = os.growth_store.load_live(n).ok_or("aiosd: approved but live entry missing")?;
+            register_addon(&os.bus, &os.growth_store, &os.memory_store, addon, bin);
+            println!("aiosd: addon '{n}' approved, health-verified, registered live with scoped grants");
+            Ok(())
+        }
+        "rollback" => {
+            let n = args.get(1).ok_or("usage: aiosd growth rollback NAME")?;
+            os.growth_store.rollback(n).map_err(|e| format!("aiosd: {e}"))?;
+            if let Some((addon, bin)) = os.growth_store.load_live(n) {
+                register_addon(&os.bus, &os.growth_store, &os.memory_store, addon, bin);
+            }
+            println!("aiosd: addon '{n}' rolled back to last known-good build");
+            Ok(())
+        }
+        "disable" => {
+            let n = args.get(1).ok_or("usage: aiosd growth disable NAME")?;
+            os.growth_store.quarantine(n).map_err(|e| format!("aiosd: {e}"))?;
+            os.bus.unregister(&format!("addon.{n}"));
+            println!("aiosd: addon '{n}' quarantined and unhooked from the bus");
+            Ok(())
+        }
+        other => Err(format!("usage: aiosd growth <status|approve|rollback|disable> [NAME] (got '{other}')")),
+    }
+}
+
+fn cmd_reflect(os: &Os) -> Result<(), String> {
+    let journal = workspace().join("var/audit.jsonl");
+    let rep = reflect(&workspace(), &os.memory_store, &journal, Some(&os.svc_store)).map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        json!({
+            "scanned": rep.scanned, "lessons": rep.lessons, "preferences": rep.preferences,
+            "candidates": rep.candidates, "tool_stats": rep.tool_stats,
+        })
+    );
+    Ok(())
+}
+
+fn cmd_voice(os_unused: &Os, args: &[String]) -> Result<(), String> {
+    let _ = os_unused;
+    let path = workspace().join("etc/config.toml");
+    let mut raw = std::fs::read_to_string(&path).map_err(|e| format!("aiosd: {e} (run aiosd init first)"))?;
+    match args.first().map(String::as_str).unwrap_or("status") {
+        "girl" | "guy" => {
+            let g = args[0].as_str();
+            // rewrite (or inject) gender + enable tts inside [voice]
+            let gender_line = format!("gender = \"{g}\"");
+            if raw.contains("gender = ") {
+                raw = raw.lines().map(|l| if l.trim_start().starts_with("gender = ") { gender_line.clone() } else { l.to_string() }).collect::<Vec<_>>().join("\n") + "\n";
+            } else if let Some(i) = raw.find("[voice]") {
+                let insert_at = raw[i..].find('\n').map(|n| i + n + 1).unwrap_or(raw.len());
+                raw.insert_str(insert_at, &format!("{gender_line}\ntts_enabled = true\n"));
+            }
+            if raw.contains("tts_enabled = false") {
+                raw = raw.replace("tts_enabled = false", "tts_enabled = true");
+            }
+            std::fs::write(&path, raw).map_err(|e| format!("aiosd: {e}"))?;
+            println!("aiosd: voice persona set to a {g}'s voice; TTS on. Next `aiosd jarvis` speaks it.");
+            Ok(())
+        }
+        "status" => {
+            let cfg: Config = toml::from_str(&raw).unwrap_or_default();
+            println!("voice: gender={} tts={} python={} whisper={} piper={}", cfg.voice.gender, cfg.voice.tts_enabled, cfg.voice.python, cfg.voice.whisper_model, cfg.voice.piper_voice);
+            println!("switch anytime: aiosd voice girl | aiosd voice guy");
+            Ok(())
+        }
+        other => Err(format!("usage: aiosd voice <status|girl|guy> (got '{other}')")),
+    }
+}
+
 // ---------------------------------------------------------------- main
 
 fn main() {
@@ -717,6 +1298,11 @@ fn main() {
         "services" => {
             cmd_services(&os, rest.first().map(String::as_str), rest.get(1).map(String::as_str))
         }
+        "jarvis" => cmd_jarvis(&os, rest.first().map(String::as_str)),
+        "voice" => cmd_voice(&os, &rest),
+        "brain" => cmd_brain(&os, &rest),
+        "growth" => cmd_growth(&os, &rest),
+        "reflect" => cmd_reflect(&os),
         "approve" if !rest.is_empty() => cmd_services(&os, Some("approve"), rest.first().map(String::as_str)),
         "rollback" if !rest.is_empty() => cmd_services(&os, Some("rollback"), rest.first().map(String::as_str)),
         "serve" => cmd_serve(&os),
@@ -733,6 +1319,10 @@ fn main() {
                  \x20 aiosd call <tool> [json]      direct bus call (actor 'cli')\n\
                  \x20 aiosd audit [n]               tail audit log\n\
                  \x20 aiosd services [list|approve NAME|rollback NAME|run NAME]\n\
+                 \x20 aiosd brain [status|ask PROMPT]  in-process model\n\
+                 \x20 aiosd jarvis [once|loop]         voice: mic -> intent -> speech\n\
+                 \x20 aiosd growth [status|approve NAME|rollback NAME|disable NAME]\n\
+                 \x20 aiosd reflect                   mine the journal into memory\n\
                  \x20 aiosd serve                   TCP tool bus (actor 'ipc')\n\
                  \n\
                  (got: {other})"

@@ -63,7 +63,14 @@ absolute paths outside the jail, no `find -exec`.
   subset, timeout/output budgets, per-boolean service/memory rights).
 - **Actors**: `agent` (supervisor), `cli` (admin debug), `ipc`
   (TCP callers, read-only, token-gated), `service:<name>` (each service
-  gets only what it declared, granted on approval and at boot).
+  gets only what it declared, granted on approval and at boot),
+  `Addon{name}` for runtime-grown organs and ingested apps.
+- **Growth safety**: add-ons run as separate hardened processes
+  (env_clear, rlimits, wall-clock timeout), never in-process; health
+  gates precede registration; consecutive failures trigger automatic
+  rollback to the last known-good build, then quarantine. Ingested
+  GitHub projects build and wrap the same way; python/node pipelines
+  are config-gated (max-Rust policy by default).
 - **No recursive self-modification**: a service may not use the `svc`
   tool; approving is an admin action, separate from the agent's caps.
 - **Audit**: every call — allowed, denied, grants, service steps — is a
@@ -93,13 +100,53 @@ cargo build --release
 ./target/release/aiosd serve
 ```
 
-## Status
+## Status & what runs where
 
-v0 ✅ · v1 ✅ (seccomp/namespaces, live-probed tiers) · v2 ✅ (memory
-subsystem + auto-recall injection) · v3 ✅ (endpoint scheduler with
-probes, local-first routing, RAM/VRAM telemetry; weight paging is next)
-· v4 ✅ (signed service registry, approve/rollback, boot-run, own actors)
-· Path B (microkernel host-domain) — open.
+| layer | implementation | external deps |
+|---|---|---|
+| v0 tool bus, capabilities, audit | `aios-core` (pure Rust) | none |
+| v1 sandbox tiers (userns+chroot+netns / seccomp-bpf / rlimit, live-probed) | `aios-host-linux` | kernel |
+| v2 memory subsystem (episodes, hybrid recall, auto-injection) | `aios-memory` | optional embedder |
+| v3 inference scheduler (endpoints, probes, local-first routing) | `aios-agent::scheduler` | none |
+| v4 services (propose→sign→approve→run→rollback) | `aios-services` | none |
+| **v5 native brain** — Qwen2.5 GGUF reasoning **inside the daemon binary** | `aios-brain` (llama-cpp-2) | none (no Ollama/server) |
+| **v5 voice** — Jarvis loop: STT → intent → tools → empathetic TTS | `aiosd::jarvis` | whisper.cpp-family venv, piper voices (girl/guy — **user's choice**) |
+| **v6 growth organs** — agent writes Rust, rustc builds, health-probes, hot-registers, auto-heals/rolls back | `aios-growth` | rustc (already needed to build the OS) |
+| **v6 GitHub ingest** — clone → detect → build → `app.<name>` tool + manual into memory | `aios-growth::ingest` | git, cargo |
+| **v6 reflection** — mines the audit journal: lessons, preferences, service candidates | `aios-growth::reflect` | none |
+| Path B microkernel | — | open |
+
+## Jarvis usage
+
+```sh
+./target/release/aiosd voice girl | voice guy   # persona voice — user decides, always
+./target/release/aiosd jarvis                   # one utterance from mic (falls back to text)
+./target/release/aiosd jarvis loop              # continuous voice session
+./target/release/aiosd jarvis text              # same persona/empathy, typed
+./target/release/aiosd jarvis file <a.wav>      # STT an audio file
+
+# native brain without any voice:
+./target/release/aiosd chat "what files are in notes?"   # in-process Qwen2.5 + tool bus
+./target/release/aiosd brain status
+```
+
+On a headless host without a capture device, `jarvis` degrades to text mode
+automatically; speech synthesis and STT work whenever an audio endpoint exists.
+
+## Growth examples
+
+```sh
+# agent (or you) grows a text-stats organ:
+./target/release/aiosd call growth '{"op":"propose","name":"wordcount",...}'   # rustc-built, health-checked, live
+./target/release/aiosd call addon.wordcount '{"text":"eight little words right here"}'
+
+# install real software from GitHub — build + wrap + memorize the manual:
+./target/release/aiosd call growth '{"op":"ingest","url":"https://github.com/sharkdp/hexyl","name":"hexyl"}'
+./target/release/aiosd call app.hexyl '{"argv":["notes/boot.log"]}'   # hex dump, no human install step
+
+# reflection: daily activity -> lessons/preferences/candidate services
+./target/release/aiosd reflect
+```
 
 ## Known limits (documented, not hidden)
 

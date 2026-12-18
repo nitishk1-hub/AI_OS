@@ -26,11 +26,15 @@ impl FsTool {
     fn resolve(&self, rel: &str) -> Result<PathBuf, ToolError> {
         let p = Path::new(rel);
         if p.is_absolute() {
-            return Err(ToolError::BadArgs(format!("absolute path not allowed: {rel}")));
+            return Err(ToolError::BadArgs(format!(
+                "absolute path not allowed: {rel}. Use a JAIL-RELATIVE path like 'crates' or 'notes/x.md'."
+            )));
         }
         for c in p.components() {
             if matches!(c, Component::ParentDir) {
-                return Err(ToolError::BadArgs(format!("'..' not allowed: {rel}")));
+                return Err(ToolError::BadArgs(format!(
+                    "'..' not allowed: {rel}. All paths stay inside the jail root."
+                )));
             }
         }
         let joined = self.root.join(p);

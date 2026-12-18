@@ -31,6 +31,9 @@ pub enum Capability {
         write: bool,
         approve: bool,
     },
+    /// Use of a runtime-grown add-on (grown capability). Grant when the
+    /// addon is approved; `name: "*"` is the admin wildcard.
+    Addon { name: String },
 }
 
 /// Self-describing registration a tool provides to the bus.

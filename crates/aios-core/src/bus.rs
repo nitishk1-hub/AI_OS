@@ -33,17 +33,28 @@ pub struct Receipt {
 }
 
 pub struct ToolBus {
-    tools: HashMap<String, Arc<dyn Tool>>,
+    tools: std::sync::RwLock<HashMap<String, Arc<dyn Tool>>>,
     policy: std::sync::RwLock<Policy>,
     audit: Arc<Audit>,
 }
 
 impl ToolBus {
     pub fn new(policy: Policy, audit: Arc<Audit>) -> ToolBus {
-        ToolBus { tools: HashMap::new(), policy: std::sync::RwLock::new(policy), audit }
+        ToolBus { tools: std::sync::RwLock::new(HashMap::new()), policy: std::sync::RwLock::new(policy), audit }
     }
 
-    /// Hot-grant a capability to an actor (used when a service is approved
+    /// Hot-registration: the bus is mutable at runtime — that is how
+    /// grown add-ons and recovered ones enter/leave the syscall table.
+    pub fn register(&self, tool: Arc<dyn Tool>) {
+        let name = tool.manifest().name;
+        self.tools.write().expect("tools lock poisoned").insert(name, tool);
+    }
+
+    pub fn unregister(&self, name: &str) -> bool {
+        self.tools.write().expect("tools lock poisoned").remove(name).is_some()
+    }
+
+    /// Grant a capability to an actor (used when a service is approved
     /// mid-session). Every grant lands in the audit log too.
     pub fn grant(&self, actor: &str, cap: Capability) {
         let desc = format!("{cap:?}");
@@ -51,13 +62,9 @@ impl ToolBus {
         self.audit.record(actor, "policy.grant", "{}", true, &desc, 0);
     }
 
-    pub fn register(&mut self, tool: Arc<dyn Tool>) {
-        let name = tool.manifest().name;
-        self.tools.insert(name, tool);
-    }
-
     pub fn manifests(&self) -> Vec<ToolManifest> {
-        let mut v: Vec<ToolManifest> = self.tools.values().map(|t| t.manifest()).collect();
+        let guard = self.tools.read().expect("tools lock poisoned");
+        let mut v: Vec<ToolManifest> = guard.values().map(|t| t.manifest()).collect();
         v.sort_by(|a, b| a.name.cmp(&b.name));
         v
     }
@@ -88,10 +95,11 @@ impl ToolBus {
     }
 
     fn dispatch(&self, inv: &Invocation) -> Result<Value, ToolError> {
-        let tool = self
-            .tools
-            .get(&inv.tool)
-            .ok_or_else(|| ToolError::Unknown(inv.tool.clone()))?;
+        let tool = {
+            let tools = self.tools.read().map_err(|_| ToolError::Denied("tools lock poisoned".into()))?;
+            tools.get(&inv.tool).cloned()
+        }
+        .ok_or_else(|| ToolError::Unknown(inv.tool.clone()))?;
         let policy = self.policy.read().map_err(|_| ToolError::Denied("policy lock poisoned".into()))?;
         for cap in tool.required_for(&inv.args)? {
             policy.check(&inv.actor, &cap)?;

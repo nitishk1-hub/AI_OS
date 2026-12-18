@@ -77,6 +77,12 @@ impl Scheduler {
 
     pub fn probe_all(&mut self) {
         for ep in &mut self.endpoints {
+            if ep.spec.base_url.starts_with("native://") {
+                ep.available = true;
+                ep.latency_ms = Some(0);
+                ep.last_error = None;
+                continue;
+            }
             let url = format!("{}/models", ep.spec.base_url.trim_end_matches('/'));
             let start = Instant::now();
             match ureq::get(&url).timeout(Duration::from_millis(self.probe_timeout_ms)).call() {
