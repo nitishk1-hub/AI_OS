@@ -5,8 +5,10 @@ pub mod client;
 pub mod error;
 pub mod planner;
 pub mod runner;
+pub mod scheduler;
 
 pub use client::{ChatMessage, FunctionCall, LlmConfig, ToolCall};
 pub use error::AgentError;
 pub use planner::offline;
 pub use runner::{openai_tools, run_turn, TurnReport};
+pub use scheduler::{EndpointSpec, Scheduler};

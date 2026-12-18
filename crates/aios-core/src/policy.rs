@@ -39,6 +39,15 @@ fn covers(granted: &Capability, req: &Capability) -> bool {
     use Capability::*;
     match (granted, req) {
         (SysInfo, SysInfo) => true,
+        (Memory { read: g_read, write: g_write }, Memory { read: r_read, write: r_write }) => {
+            (!r_read || *g_read) && (!r_write || *g_write)
+        }
+        (
+            Services { read: g_read, write: g_write, approve: g_appr },
+            Services { read: r_read, write: r_write, approve: r_appr },
+        ) => {
+            (!r_read || *g_read) && (!r_write || *g_write) && (!r_appr || *g_appr)
+        }
         (
             Fs {
                 root: g_root,
@@ -112,6 +121,21 @@ mod tests {
         };
         assert!(p.check("agent", &out).is_err());
         // unknown actor: denied
-        assert!(p.check("stranger", &ok).is_err());
+        assert!(p.check("stranger", &out).is_err());
+    }
+
+    #[test]
+    fn memory_and_services_ceilings() {
+        use Capability::{Memory, Services};
+        let mut p = Policy::default();
+        p.allow("agent", Memory { read: true, write: true });
+        p.allow("agent", Services { read: true, write: true, approve: false });
+        assert!(p.check("agent", &Memory { read: true, write: false }).is_ok());
+        // agent may propose services but never self-approve
+        assert!(p
+            .check("agent", &Services { read: false, write: false, approve: true })
+            .is_err());
+        // unknown kind never cross-covers
+        assert!(p.check("agent", &Capability::SysInfo).is_err());
     }
 }

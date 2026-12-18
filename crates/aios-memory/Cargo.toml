@@ -1,0 +1,12 @@
+[package]
+name = "aios-memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OS memory subsystem: episodic store with vector recall (when an embedder is reachable) and deterministic keyword recall as floor."
+
+[dependencies]
+aios-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true

@@ -6,8 +6,10 @@
 
 pub mod exec;
 pub mod fs;
+pub mod sandbox;
 pub mod sys;
 
 pub use exec::ExecTool;
 pub use fs::FsTool;
+pub use sandbox::SandboxTier;
 pub use sys::SysInfoTool;

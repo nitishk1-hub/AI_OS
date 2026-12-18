@@ -34,13 +34,21 @@ pub struct Receipt {
 
 pub struct ToolBus {
     tools: HashMap<String, Arc<dyn Tool>>,
-    policy: Policy,
+    policy: std::sync::RwLock<Policy>,
     audit: Arc<Audit>,
 }
 
 impl ToolBus {
     pub fn new(policy: Policy, audit: Arc<Audit>) -> ToolBus {
-        ToolBus { tools: HashMap::new(), policy, audit }
+        ToolBus { tools: HashMap::new(), policy: std::sync::RwLock::new(policy), audit }
+    }
+
+    /// Hot-grant a capability to an actor (used when a service is approved
+    /// mid-session). Every grant lands in the audit log too.
+    pub fn grant(&self, actor: &str, cap: Capability) {
+        let desc = format!("{cap:?}");
+        self.policy.write().expect("policy lock poisoned").allow(actor, cap);
+        self.audit.record(actor, "policy.grant", "{}", true, &desc, 0);
     }
 
     pub fn register(&mut self, tool: Arc<dyn Tool>) {
@@ -84,9 +92,11 @@ impl ToolBus {
             .tools
             .get(&inv.tool)
             .ok_or_else(|| ToolError::Unknown(inv.tool.clone()))?;
+        let policy = self.policy.read().map_err(|_| ToolError::Denied("policy lock poisoned".into()))?;
         for cap in tool.required_for(&inv.args)? {
-            self.policy.check(&inv.actor, &cap)?;
+            policy.check(&inv.actor, &cap)?;
         }
+        drop(policy);
         tool.invoke(inv.args.clone())
     }
 }

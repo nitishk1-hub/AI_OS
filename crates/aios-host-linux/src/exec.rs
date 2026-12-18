@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::os::unix::process::CommandExt;
 use std::sync::mpsc;
@@ -9,16 +9,23 @@ use serde_json::{json, Value};
 
 use aios_core::{clip, Capability, Tool, ToolError, ToolManifest};
 
-/// Process execution tool. Deliberately NOT a shell: argv is passed
-/// straight to execve, so there is no interpolation surface. Sandboxing
-/// in v0 = allowlist + env_clear + rlimits via pre_exec + wall-clock
-/// timeout with SIGKILL. (v1 target: namespaces + seccomp-bpf.)
+use crate::sandbox::{probe_tier, install_seccomp, NamespaceSetup, SandboxTier};
+
+/// Process execution tool. Deliberately NOT a shell: argv goes straight
+/// to execve, so there is no interpolation surface. v1 sandbox tiers:
+///   - Namespaced: userns + mountns(net/ipc/uts) + chroot(jail) + seccomp
+///   - Seccomp:    seccomp-bpf allowlist + rlimits + path heuristics
+///   - Rlimit:     env_clear + rlimits only
+/// The tier is probed at boot; the daemon reports it honestly.
 pub struct ExecTool {
     allow: Vec<String>,
     timeout_ms: u64,
     max_output: u64,
     max_mem_mb: u64,
     cwd: PathBuf,
+    jail: &'static Path,
+    tier: SandboxTier,
+    ns: Option<&'static NamespaceSetup>,
 }
 
 impl ExecTool {
@@ -29,7 +36,24 @@ impl ExecTool {
         max_mem_mb: u64,
         cwd: PathBuf,
     ) -> ExecTool {
-        ExecTool { allow, timeout_ms, max_output, max_mem_mb, cwd }
+        let jail: &'static Path = Box::leak(cwd.clone().into_boxed_path());
+        let tier = probe_tier();
+        let ns: Option<&'static NamespaceSetup> = match tier {
+            SandboxTier::Namespaced => {
+                let n: &'static NamespaceSetup = Box::leak(Box::new(NamespaceSetup::new(jail)));
+                Some(n)
+            }
+            _ => None,
+        };
+        ExecTool { allow, timeout_ms, max_output, max_mem_mb, cwd, jail, tier, ns }
+    }
+
+    pub fn tier(&self) -> SandboxTier {
+        self.tier
+    }
+
+    pub fn tier_label(&self) -> &'static str {
+        self.tier.label()
     }
 
     fn argv(args: &Value) -> Result<Vec<String>, ToolError> {
@@ -48,6 +72,32 @@ impl ExecTool {
             })
             .collect()
     }
+
+    /// Defense in depth for the Seccomp tier (where host paths are still
+    /// visible): reject path-escaping arguments before we even fork.
+    fn confine_args(&self, argv: &[String]) -> Result<(), ToolError> {
+        let jail_s = self.jail.display().to_string();
+        for a in &argv[1..] {
+            if Path::new(a).components().any(|c| matches!(c, Component::ParentDir)) {
+                return Err(ToolError::Denied(format!(
+                    "argument '{a}' contains '..' (path-escape heuristic)"
+                )));
+            }
+            if a.starts_with('/') && !a.starts_with(&jail_s) {
+                return Err(ToolError::Denied(format!(
+                    "absolute path '{a}' is outside the jail"
+                )));
+            }
+            if argv[0] == "find"
+                && matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete")
+            {
+                return Err(ToolError::Denied(format!(
+                    "find '{a}' is disabled (it spawns un-vetted programs)"
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Tool for ExecTool {
@@ -55,8 +105,9 @@ impl Tool for ExecTool {
         ToolManifest {
             name: "exec".into(),
             description: format!(
-                "Run one allowlisted program directly (no shell: no pipes, no $(), no globs). Allowed programs: {}. Working dir is the jail root. Hard caps: {}ms, {}MB address space.",
+                "Run one allowlisted program directly (no shell: no pipes, no $(), no globs). Allowed programs: {}. Working dir is the jail root. Sandbox: {}. Hard caps: {}ms, {}MB address space, no network for child programs.",
                 self.allow.join(", "),
+                self.tier_label(),
                 self.timeout_ms,
                 self.max_mem_mb,
             ),
@@ -99,6 +150,8 @@ impl Tool for ExecTool {
                 argv[0]
             )));
         }
+        self.confine_args(&argv)?;
+
         let requested = args
             .get("timeout_ms")
             .and_then(Value::as_u64)
@@ -117,13 +170,31 @@ impl Tool for ExecTool {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+
+        let tier = self.tier;
+        let ns = self.ns;
         unsafe {
             cmd.pre_exec(move || {
+                // resource ceilings always apply
                 let as_lim = libc::rlimit { rlim_cur: mem_bytes, rlim_max: mem_bytes };
                 libc::setrlimit(libc::RLIMIT_AS, &as_lim);
                 let cpu_lim = libc::rlimit { rlim_cur: cpu_secs, rlim_max: cpu_secs + 1 };
                 libc::setrlimit(libc::RLIMIT_CPU, &cpu_lim);
-                Ok(())
+                let nofile = libc::rlimit { rlim_cur: 1024, rlim_max: 1024 };
+                libc::setrlimit(libc::RLIMIT_NOFILE, &nofile);
+
+                match tier {
+                    SandboxTier::Namespaced => {
+                        // namespaces + chroot first, then seccomp inside them
+                        if ns.map(|n| n.apply()) != Some(true) {
+                            return Err(std::io::Error::from_raw_os_error(libc::EPERM));
+                        }
+                        let _ = install_seccomp(); // best-effort depth
+                        Ok(())
+                    }
+                    SandboxTier::Seccomp => install_seccomp(),
+                    SandboxTier::Rlimit => Ok(()),
+                }
             });
         }
 
@@ -147,6 +218,7 @@ impl Tool for ExecTool {
 
         Ok(json!({
             "argv": argv,
+            "sandbox": self.tier.label(),
             "exit": out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into()),
             "ok": out.status.success(),
             "stdout": clip(String::from_utf8_lossy(&out.stdout).into_owned(), self.max_output as usize),

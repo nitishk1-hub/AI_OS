@@ -21,6 +21,16 @@ pub enum Capability {
     },
     /// Read-only kernel/system telemetry.
     SysInfo,
+    /// Access to the OS memory subsystem (episodes + index).
+    Memory { read: bool, write: bool },
+    /// Access to the services registry (self-modification surface).
+    /// `approve` is the admin gate: only holders can accept pending
+    /// service changes. Agents get read/write by default, not approve.
+    Services {
+        read: bool,
+        write: bool,
+        approve: bool,
+    },
 }
 
 /// Self-describing registration a tool provides to the bus.
