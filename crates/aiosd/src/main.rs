@@ -18,7 +18,7 @@ use aios_agent::runner::{run_turn, TurnReport};
 use aios_agent::scheduler::{EndpointSpec, InferTool, Scheduler};
 use aios_agent::{run_turn_native, ChatMessage, NativeItem};
 use aios_core::{clip, Audit, Capability, Invocation, Policy, ToolBus};
-use aios_host_linux::{ExecTool, FsTool, SysInfoTool, WebTool};
+use aios_host_linux::{ExecTool, FsTool, PkgConfig, PkgTool, SysInfoTool, WebTool};
 use aios_memory::{Embedder, MemoryTool, Store};
 use aios_services::{grant_for, run_service, Service, ServiceStore, SvcTool};
 use aios_growth::{reflect, AddonCallTool, AppTool, GrowthStore, GrowthTool, Ingestor, runner::HEAL_AFTER};
@@ -46,6 +46,7 @@ struct Config {
     growth: GrowthSec,
     learning: LearnSec,
     web: WebSec,
+    pkg: PkgSec,
     #[serde(default)]
     endpoints: Vec<EndpointCfg>,
     #[serde(default = "default_allow")]
@@ -212,6 +213,29 @@ impl Default for WebSec {
     }
 }
 
+/// .deb package installation from an apt-style repo (Kali/Debian).
+/// Packages are fetched at runtime by the operator's AIOS, never
+/// redistributed by AIOS; each install reports its license (aios-core::legal).
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct PkgSec {
+    enabled: bool,
+    repo_base: String,
+    suite: String,
+    component: String,
+}
+
+impl Default for PkgSec {
+    fn default() -> Self {
+        PkgSec {
+            enabled: true,
+            repo_base: "http://http.kali.org/kali".into(),
+            suite: "kali-rolling".into(),
+            component: "main".into(),
+        }
+    }
+}
+
 impl Default for GrowthSec {
     fn default() -> Self { GrowthSec { autonomous: true, allow_python: false } }
 }
@@ -231,6 +255,7 @@ impl Default for Config {
             growth: GrowthSec::default(),
             learning: LearnSec::default(),
             web: WebSec::default(),
+            pkg: PkgSec::default(),
             endpoints: Vec::new(),
             exec_allow: default_allow(),
         }
@@ -353,6 +378,8 @@ fn boot() -> Result<Os, String> {
         policy.allow(actor, Capability::Services { read: true, write: true, approve: self_approve });
         // Automated browsing (robots.txt enforced in-tool; see aios-host-linux/src/web.rs)
         policy.allow(actor, Capability::Device { what: "web".into() });
+        // .deb package installation (runtime-fetched, license-reported; aios-host-linux/src/pkg.rs)
+        policy.allow(actor, Capability::Device { what: "pkg".into() });
     }
     policy.allow("ipc", Capability::Fs { root: jail_s.clone(), read: true, write: false });
     policy.allow("ipc", Capability::SysInfo);
@@ -404,6 +431,14 @@ fn boot() -> Result<Os, String> {
     bus.register(Arc::new(InferTool::new(Arc::clone(&sched))));
     if cfg.web.enabled {
         bus.register(Arc::new(WebTool::new(cfg.web.allow_private_network)));
+    }
+    if cfg.pkg.enabled {
+        bus.register(Arc::new(PkgTool::new(PkgConfig {
+            repo_base: cfg.pkg.repo_base.clone(),
+            suite: cfg.pkg.suite.clone(),
+            component: cfg.pkg.component.clone(),
+            root: root.clone(),
+        })));
     }
 
     let bus = Arc::new(bus);

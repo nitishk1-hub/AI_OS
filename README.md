@@ -167,6 +167,12 @@ automatically; speech synthesis and STT work whenever an audio endpoint exists.
 ./target/release/aiosd call growth '{"op":"ingest","url":"https://github.com/sharkdp/hexyl","name":"hexyl"}'
 ./target/release/aiosd call app.hexyl '{"argv":["notes/boot.log"]}'   # hex dump, no human install step
 
+# or install binary packages from the Kali/Debian repo (no build needed):
+./target/release/aiosd call pkg '{"op":"search","query":"nmap"}'
+./target/release/aiosd call pkg '{"op":"install","name":"tree"}'      # -> app.tree tool
+./target/release/aiosd call pkg '{"op":"license","name":"tree"}'      # license reported per install
+./target/release/aiosd call app.tree '{"argv":[".","-L","1"]}'
+
 # reflection: daily activity -> lessons/preferences/candidate services
 ./target/release/aiosd reflect
 ```

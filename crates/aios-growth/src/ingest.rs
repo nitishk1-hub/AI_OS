@@ -464,8 +464,32 @@ impl Tool for AppTool {
             .current_dir(&self.dir)
             .env_clear()
             .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-            .env("HOME", self.dir.display().to_string())
-            .stdin(Stdio::null())
+            .env("HOME", self.dir.display().to_string());
+        // .deb-installed apps bundle their shared libs under usr/lib*;
+        // export them (host loader paths last) so extracted binaries run.
+        {
+            let mut libs = Vec::new();
+            for sub in [
+                "usr/lib/x86_64-linux-gnu",
+                "usr/lib/aarch64-linux-gnu",
+                "usr/lib",
+                "lib/x86_64-linux-gnu",
+                "lib/aarch64-linux-gnu",
+                "lib",
+            ] {
+                let p = self.dir.join(sub);
+                if p.is_dir() {
+                    libs.push(p.to_string_lossy().to_string());
+                }
+            }
+            if !libs.is_empty() {
+                libs.push("/lib/x86_64-linux-gnu".into());
+                libs.push("/lib/aarch64-linux-gnu".into());
+                libs.push("/lib".into());
+                cmd.env("LD_LIBRARY_PATH", libs.join(":"));
+            }
+        }
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let child = cmd.spawn().map_err(|e| ToolError::Exec(format!("spawn {}: {e}", full[0])))?;

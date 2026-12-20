@@ -32,6 +32,8 @@ libc = "0.2"
 ureq = { version = "2", features = ["json"] }
 toml = "0.8"
 sha2 = "0.10"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+tar = "0.4"
 
 # Max-Rust, max-performance policy for the release build of the OS core.
 [profile.release]

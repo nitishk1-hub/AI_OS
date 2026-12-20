@@ -11,6 +11,7 @@ pub mod fs;
 pub mod sandbox;
 pub mod sys;
 pub mod web;
+pub mod pkg;
 
 pub use exec::ExecTool;
 pub use fs::FsTool;
@@ -18,3 +19,4 @@ pub use sandbox::SandboxTier;
 pub use sys::SysInfoTool;
 pub use screen::ScreenTool;
 pub use web::WebTool;
+pub use pkg::{PkgTool, PkgConfig};

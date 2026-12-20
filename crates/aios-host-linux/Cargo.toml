@@ -11,3 +11,5 @@ serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
 ureq.workspace = true
+flate2.workspace = true
+tar.workspace = true

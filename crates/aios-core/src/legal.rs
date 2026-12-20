@@ -36,6 +36,14 @@ AIOS LEGAL POLICY (hardcoded — not configurable)
    - No collection of personal data while browsing; data minimization applies
      (see notes/DATA_MINIMIZATION.md).
 
+4b. RUNTIME PACKAGE INSTALLATION (pkg tool)
+   - Packages (.deb) are fetched at runtime from the operator-configured
+     repository (default: Kali). AIOS never redistributes them; the
+     operator's repo choice and local law are theirs to manage.
+   - Every install reports the package's license from its metadata.
+   - No maintainer scripts are executed (data files only) — reduces
+     supply-chain risk by design.
+
 5. PRIVACY / CHILD SAFETY
    - No telemetry, no phone-home, no tracking identifiers. Audio capture is
      local-only and off by default where possible (COPPA_ADDENDUM.md).
@@ -67,6 +75,9 @@ const PERMISSIVE_DEPS: &[(&str, &str)] = &[
     // agent/memory/services transitive-but-direct users
     ("chrono", "MIT OR Apache-2.0"),
     ("uuid", "Apache-2.0 OR MIT"),
+    // pkg tool: pure-Rust decompression + tar extraction
+    ("flate2", "MIT OR Apache-2.0"),
+    ("tar", "MIT OR Apache-2.0"),
 ];
 
 const REQUIRED_FILES: &[&str] = &[
