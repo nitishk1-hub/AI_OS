@@ -1,32 +1,64 @@
 #!/usr/bin/env bash
 # vm-boot.sh — build and boot the AIOS standalone initramfs in QEMU.
 #
-# Boots aiosd as PID 1 on a bare kernel (no host OS underneath):
-# hardware probe -> capability matching -> sandbox -> services -> memory -> IPC.
+# Modes:
+#   ./tools/vm-boot.sh              minimal boot: OS layers only (no model)
+#   ./tools/vm-boot.sh --ai         full boot: 7B brain from a virtio data disk
+#                                   + persistent var/ state across reboots
+#   ./tools/vm-boot.sh --build      only build images, don't boot
 #
-# Requirements: qemu-system-x86, busybox, cpio, gzip, a built aiosd.
-# Usage:
-#   ./tools/vm-boot.sh            # build initramfs + boot (interactive console)
-#   ./tools/vm-boot.sh --build    # only build the initramfs image
-#   VM_RAM=8192 VM_CPUS=8 ./tools/vm-boot.sh
+# Env:
+#   VM_RAM   (default: 4096 minimal / 12288 --ai)
+#   VM_CPUS  (default: 4 / 8 for --ai)
+#   KERNEL   (default: /boot/vmlinuz-$(uname -r); sudo cp if not readable)
+#
+# The --ai data disk (var/vm/aios-data.img, 6G sparse) carries:
+#   /data/models/*.gguf        the 7B split model
+#   /data/aios/var/            persistent OS state (memory, services, growth, audit)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="${ROOT}/var/vm"
 INITRD="${BUILD}/aios-initrd.cpio.gz"
-VM_RAM="${VM_RAM:-4096}"
-VM_CPUS="${VM_CPUS:-4}"
-KERNEL="${KERNEL:-/boot/vmlinuz-$(uname -r)}"
+DATA_IMG="${BUILD}/aios-data.img"
+MODEL_DIR="${ROOT}/var/models"
+
+AI=0
+BUILD_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --ai) AI=1 ;;
+    --build) BUILD_ONLY=1 ;;
+  esac
+done
+
+if [[ "${AI}" == "1" ]]; then
+  VM_RAM="${VM_RAM:-12288}"
+  VM_CPUS="${VM_CPUS:-8}"
+else
+  VM_RAM="${VM_RAM:-4096}"
+  VM_CPUS="${VM_CPUS:-4}"
+fi
 
 if [[ ! -x "${ROOT}/target/release/aiosd" ]]; then
   echo "building aiosd (release)..." >&2
   cargo build --release -p aiosd --manifest-path "${ROOT}/Cargo.toml"
 fi
 
-if [[ "${1:-}" == "--build" ]]; then
-  : # build only
+# ---------------------------------------------------------------- data disk
+if [[ "${AI}" == "1" && ! -f "${DATA_IMG}" ]]; then
+  echo "building AIOS data disk (one-time; copies the 7B model)..." >&2
+  STAGE="${BUILD}/stage"
+  mkdir -p "${STAGE}/models" "${STAGE}/aios/var/services" "${STAGE}/aios/var/memory" \
+           "${STAGE}/aios/var/growth" "${STAGE}/aios/var/apps"
+  ln -f "${MODEL_DIR}"/qwen2.5-7b-instruct-q4_k_m-0000*.gguf "${STAGE}/models/" 2>/dev/null || \
+    cp "${MODEL_DIR}"/qwen2.5-7b-instruct-q4_k_m-0000*.gguf "${STAGE}/models/"
+  truncate -s 6G "${DATA_IMG}"
+  mke2fs -q -d "${STAGE}" -L aiosdata -m 0 "${DATA_IMG}"
+  echo "data disk: ${DATA_IMG}"
 fi
 
+# ---------------------------------------------------------------- initramfs
 mkdir -p "${BUILD}/rootfs"
 cd "${BUILD}/rootfs"
 rm -rf bin etc lib lib64 sbin var notes proc sys dev tmp init aiosd
@@ -39,10 +71,7 @@ for lib in $(ldd "${ROOT}/target/release/aiosd" | grep -oE '/[^ ]+\.so[^ ]*'); d
 done
 cp /lib64/ld-linux-x86-64.so.2 lib64/ 2>/dev/null || cp /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 lib64/
 
-cat > etc/config.toml <<'EOF'
-# AIOS VM config — no model in the initramfs (too large for RAM boot).
-# All OS layers (sandbox, jail, policy, services, memory, IPC) are exercised.
-exec_allow = ["ls", "cat", "head", "tail", "wc", "sort", "grep", "echo", "date", "uptime", "df", "du", "free"]
+BASE_CFG='exec_allow = ["ls", "cat", "head", "tail", "wc", "sort", "grep", "echo", "date", "uptime", "df", "du", "free"]
 
 [agent]
 jail_root = ""
@@ -62,9 +91,6 @@ enabled = true
 allow_self_approve = false
 run_at_boot = false
 
-[brain]
-enabled = false
-
 [voice]
 tts_enabled = false
 
@@ -79,9 +105,78 @@ reflect_at_boot = false
 bind = "127.0.0.1:9810"
 ipc_allow_exec = false
 ipc_token = "t0st"
+'
+
+if [[ "${AI}" == "1" ]]; then
+  cat > etc/config.toml <<EOF
+${BASE_CFG}
+[brain]
+enabled = true
+max_tokens = 220
+model_path = "/data/models/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf"
+n_ctx = 2048
+temperature = 0.3
 EOF
 
-cat > init <<'EOF'
+  cat > init <<'EOF'
+#!/bin/busybox sh
+/bin/busybox --install -s /bin/ 2>/dev/null
+/bin/busybox --install -s /sbin/ 2>/dev/null
+mount -t proc none /proc
+mount -t sysfs none /sys
+mount -t devtmpfs none /dev 2>/dev/null
+mount -t tmpfs none /tmp
+
+echo ""
+echo "======================================================"
+echo "  AIOS standalone boot (AI) — aiosd is PID 1"
+echo "======================================================"
+echo ""
+cd /
+
+# Mount the persistent data disk (models + var state).
+mkdir -p /data
+mount -t ext4 /dev/vda /data || echo "WARN: data disk mount failed"
+ls /data/models/ 2>/dev/null
+
+# Persistent var/: first boot seeds it on the disk, later boots reuse it.
+if [ ! -d /data/aios/var ]; then
+  mkdir -p /data/aios/var/services /data/aios/var/memory /data/aios/var/growth /data/aios/var/apps
+fi
+rm -rf /var
+ln -s /data/aios/var /var
+
+echo "--- brain status ---"
+/aiosd brain status
+echo ""
+
+echo "--- OS self-check (aiosd demo) ---"
+/aiosd demo 2>&1 | tail -20
+echo ""
+
+echo "--- AIOS thinks (brain ask) ---"
+/aiosd brain ask "Reply with exactly: ai-brain-online"
+echo ""
+
+echo "--- agent turn (tools + brain) ---"
+/aiosd chat "What is in the notes folder? Use a tool." 2>&1 | tail -6
+echo ""
+
+echo "======================================================"
+echo "  AIOS AI boot complete. Persistent state on /data."
+echo "  'poweroff -f' to shut down; state survives reboot."
+echo "======================================================"
+exec /bin/sh
+EOF
+  chmod +x init
+else
+  cat > etc/config.toml <<EOF
+${BASE_CFG}
+[brain]
+enabled = false
+EOF
+
+  cat > init <<'EOF'
 #!/bin/busybox sh
 /bin/busybox --install -s /bin/ 2>/dev/null
 /bin/busybox --install -s /sbin/ 2>/dev/null
@@ -112,24 +207,35 @@ echo "  AIOS boot complete. 'poweroff -f' to shut down."
 echo "======================================================"
 exec /bin/sh
 EOF
-chmod +x init
+  chmod +x init
+fi
 
 find . | cpio -o -H newc 2>/dev/null | gzip > "${INITRD}"
 echo "initramfs: ${INITRD} ($(du -h "${INITRD}" | cut -f1))"
 
-if [[ "${1:-}" == "--build" ]]; then
+if [[ "${BUILD_ONLY}" == "1" ]]; then
   exit 0
 fi
 
-if [[ ! -r "${KERNEL}" ]]; then
-  echo "kernel ${KERNEL} not readable (try: sudo cp it, or set KERNEL=...)" >&2
+KERNEL_USE="${KERNEL:-/boot/vmlinuz-$(uname -r)}"
+if [[ ! -r "${KERNEL_USE}" ]]; then
+  echo "kernel ${KERNEL_USE} not readable (try: sudo cp it, or set KERNEL=...)" >&2
   exit 1
 fi
 
-exec qemu-system-x86_64 \
-  -kernel "${KERNEL}" \
-  -initrd "${INITRD}" \
-  -append "console=ttyS0 panic=-1 quiet" \
-  -nographic \
-  -m "${VM_RAM}" -smp "${VM_CPUS}" \
+QEMU_ARGS=(
+  -kernel "${KERNEL_USE}"
+  -initrd "${INITRD}"
+  -append "console=ttyS0 panic=-1 quiet"
+  -nographic
+  -m "${VM_RAM}" -smp "${VM_CPUS}"
   -no-reboot
+)
+if [[ "${AI}" == "1" ]]; then
+  QEMU_ARGS+=( -drive "file=${DATA_IMG},if=virtio,format=raw,index=0,media=disk" )
+  # llama.cpp builds with -march=native; the default qemu64 CPU lacks AVX2/FMA
+  # and the binary would die with SIGILL. Expose the host CPU instead.
+  QEMU_ARGS+=( -cpu host )
+fi
+
+exec qemu-system-x86_64 "${QEMU_ARGS[@]}"
