@@ -19,6 +19,30 @@ model_path = "var/models/qwen2.5-1.5b-instruct-q4km.gguf"
 n_ctx = 4096
 temperature = 0.3
 
+# --- Remote AI API (for slow hardware: Pi, phones, low-RAM machines) ---
+# Any OpenAI-compatible endpoint works (Ollama, llama.cpp server, LM Studio,
+# vLLM, OpenAI, OpenRouter, ...). Routing is LOCAL-FIRST: the in-process
+# brain is used when available; remote endpoints take over when it isn't
+# (or fail). Add one block per provider:
+#
+# [[endpoints]]
+# name = "ollama"
+# base_url = "http://127.0.0.1:11434/v1"   # probed at {base_url}/models
+# model = "qwen2.5:7b"
+# kind = "remote"                          # "local" for LAN boxes, "remote" for cloud
+# priority = 10                            # lower = preferred among equals
+#
+# [[endpoints]]
+# name = "openrouter"
+# base_url = "https://openrouter.ai/api/v1"
+# model = "qwen/qwen2.5-7b-instruct"
+# kind = "remote"
+# priority = 20
+#
+# API keys: NEVER in this file. Export AIOS_API_KEY in the environment
+# (e.g. a systemd Environment= line or your shell profile).
+# Check status anytime: aiosd endpoints
+
 [growth]
 allow_python = false
 autonomous = true

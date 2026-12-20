@@ -245,6 +245,13 @@ fn default_allow() -> Vec<String> {
 }
 
 fn workspace() -> PathBuf {
+    // Standalone-OS boot: the OS root is wherever aiosd is launched from,
+    // or AIOS_HOME when running as an installed init service.
+    if let Ok(dir) = std::env::var("AIOS_HOME") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
     std::env::current_dir().expect("no cwd")
 }
 
@@ -1393,6 +1400,36 @@ fn main() {
             let bind = os.cfg.serve.face_bind.clone();
             face::serve(os, bind)
         }
+        "endpoints" => {
+            // Show the inference routing table with live probes.
+            let mut sched = os.sched.lock().unwrap();
+            sched.probe_all();
+            println!("{:<14} {:<44} {:<28} {:<8} {:<9} {}", "name", "base_url", "model", "kind", "prio", "status");
+            for ep in &sched.endpoints {
+                let status = if ep.available {
+                    format!("UP ({}ms)", ep.latency_ms.unwrap_or(0))
+                } else {
+                    format!("DOWN ({})", ep.last_error.as_deref().unwrap_or("-"))
+                };
+                println!(
+                    "{:<14} {:<44} {:<28} {:<8} {:<9} {}",
+                    ep.spec.name,
+                    clip(ep.spec.base_url.clone(), 44),
+                    clip(ep.spec.model.clone(), 28),
+                    ep.spec.kind,
+                    ep.spec.priority,
+                    status
+                );
+            }
+            let pick = sched.pick().map(|e| e.spec.name.clone());
+            println!("\nrouting: local-first, then priority -> selected: {}", pick.unwrap_or_else(|| "(none — offline planner)".into()));
+            if std::env::var("AIOS_API_KEY").map(|k| !k.is_empty()).unwrap_or(false) {
+                println!("AIOS_API_KEY: set (env)");
+            } else {
+                println!("AIOS_API_KEY: not set (fine for local/LAN endpoints without auth)");
+            }
+            Ok(())
+        }
         "legal" => {
             println!("{}", aios_core::legal::LEGAL_POLICY);
             println!("--- repository audit ---");
@@ -1449,6 +1486,7 @@ fn main() {
                  \x20 aiosd update apply [--yes]    approved update: pull+build+backup\n\
                  \x20 aiosd face                    Jarvis-style visual face (http UI + live events)\n\
                  \x20 aiosd legal                   show hardcoded legal policy + audit repo\n\
+                 \x20 aiosd endpoints               show inference endpoints + liveness\n\
                  \n\
                  (got: {other})"
             );
