@@ -216,30 +216,41 @@ fn allowed_syscalls() -> Vec<u32> {
 }
 
 /// Syscall allowlist for aarch64 coreutils-style programs.
+///
+/// arm64 has NO legacy syscalls: no open/stat/lstat/access/chmod/mkdir/
+/// rmdir/rename/unlink/symlink/poll/select/pipe/dup2/pre{read,write}64/
+/// sbrk/execve — only the modern variants (*at, statx, ppoll, pipe2,
+/// execveat, brk, ...). This list mirrors the arm64 ABI exactly.
 #[cfg(target_arch = "aarch64")]
 fn allowed_syscalls_aarch64() -> Vec<u32> {
     [
-        libc::SYS_read, libc::SYS_write, libc::SYS_open, libc::SYS_openat, libc::SYS_close,
-        libc::SYS_stat, libc::SYS_fstat, libc::SYS_lstat, libc::SYS_newfstatat, libc::SYS_statx,
-        libc::SYS_poll, libc::SYS_ppoll, libc::SYS_select, libc::SYS_pselect6, libc::SYS_lseek,
+        libc::SYS_read, libc::SYS_write, libc::SYS_close, libc::SYS_openat,
+        libc::SYS_fstat, libc::SYS_newfstatat, libc::SYS_statx,
+        libc::SYS_ppoll, libc::SYS_pselect6, libc::SYS_lseek,
         libc::SYS_mmap, libc::SYS_mprotect, libc::SYS_munmap, libc::SYS_mremap, libc::SYS_msync,
-        libc::SYS_mincore, libc::SYS_madvise, libc::SYS_brk, libc::SYS_getpid, libc::SYS_getuid,
-        libc::SYS_getgid, libc::SYS_geteuid, libc::SYS_getegid, libc::SYS_getppid,
-        libc::SYS_getpid, libc::SYS_getppid, libc::SYS_getuid, libc::SYS_geteuid,
-        libc::SYS_getgid, libc::SYS_getegid, libc::SYS_getpagesize, libc::SYS_getrandom,
-        libc::SYS_dup, libc::SYS_dup3, libc::SYS_pipe, libc::SYS_pipe2, libc::SYS_sbrk,
-        libc::SYS_brk, libc::SYS_sched_yield, libc::SYS_sched_getaffinity, libc::SYS_nanosleep,
-        libc::SYS_gettimeofday, libc::SYS_getrandom, libc::SYS_arch_prctl, libc::SYS_exit,
-        libc::SYS_exit_group, libc::SYS_rt_sigaction, libc::SYS_rt_sigprocmask, libc::SYS_rt_sigreturn,
-        libc::SYS_readv, libc::SYS_writev, libc::SYS_preadv, libc::SYS_pwritev,
+        libc::SYS_mincore, libc::SYS_madvise, libc::SYS_brk,
+        libc::SYS_getpid, libc::SYS_getuid, libc::SYS_getgid, libc::SYS_geteuid,
+        libc::SYS_getegid, libc::SYS_getppid, libc::SYS_getpgid, libc::SYS_setpgid,
+        libc::SYS_setsid, libc::SYS_umask, libc::SYS_uname,
+        libc::SYS_fcntl, libc::SYS_fsync, libc::SYS_fdatasync, libc::SYS_truncate,
+        libc::SYS_ftruncate, libc::SYS_getdents64, libc::SYS_getcwd, libc::SYS_chdir,
+        libc::SYS_fchdir, libc::SYS_renameat, libc::SYS_renameat2,
+        libc::SYS_mkdirat, libc::SYS_linkat,
+        libc::SYS_unlinkat, libc::SYS_symlinkat, libc::SYS_readlinkat,
+        libc::SYS_fchmod, libc::SYS_fchmodat, libc::SYS_faccessat, libc::SYS_faccessat2,
+        libc::SYS_getrlimit, libc::SYS_setrlimit, libc::SYS_prlimit64, libc::SYS_gettimeofday,
+        libc::SYS_clock_gettime, libc::SYS_clock_getres, libc::SYS_clock_nanosleep,
+        libc::SYS_nanosleep, libc::SYS_getgroups, libc::SYS_exit, libc::SYS_exit_group,
+        libc::SYS_rt_sigaction, libc::SYS_rt_sigprocmask, libc::SYS_rt_sigreturn,
+        libc::SYS_sigaltstack, libc::SYS_ioctl, libc::SYS_readv, libc::SYS_writev,
+        libc::SYS_preadv, libc::SYS_pwritev, libc::SYS_pipe2, libc::SYS_dup, libc::SYS_dup3,
+        libc::SYS_sched_yield, libc::SYS_sched_getaffinity,
         libc::SYS_futex, libc::SYS_set_tid_address, libc::SYS_set_robust_list,
-        libc::SYS_get_robust_list, libc::SYS_mremap, libc::SYS_munmap, libc::SYS_mmap,
-        libc::SYS_open, libc::SYS_openat, libc::SYS_close, libc::SYS_creat, libc::SYS_unlink,
-        libc::SYS_rename, libc::SYS_symlink, libc::SYS_stat, libc::SYS_lstat, libc::SYS_chmod,
-        libc::SYS_fchmod, libc::SYS_fchmodat, libc::SYS_access, libc::SYS_mkdir,
-        libc::SYS_rmdir, libc::SYS_openat2, libc::SYS_truncate, libc::SYS_ftruncate,
-        libc::SYS_ioctl, libc::SYS_pipe, libc::SYS_pipe2, libc::SYS_unshare,
-        libc::SYS_map_memory, /* not a real syscall, placeholder */
+        libc::SYS_get_robust_list, libc::SYS_getrandom,
+        libc::SYS_execveat, // arm64 has no execve; glibc exec*() uses execveat
+        libc::SYS_rseq, libc::SYS_close_range, libc::SYS_copy_file_range,
+        libc::SYS_memfd_create, libc::SYS_openat2, libc::SYS_unshare,
+        libc::SYS_epoll_create1, libc::SYS_epoll_ctl, libc::SYS_epoll_pwait,
     ]
     .iter()
     .map(|&n| n as u32)

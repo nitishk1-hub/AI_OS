@@ -2,3 +2,4 @@
 /var
 .DS_Store
 var/vm/
+dist/
