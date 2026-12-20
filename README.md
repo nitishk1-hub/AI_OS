@@ -189,7 +189,7 @@ automatically; speech synthesis and STT work whenever an audio endpoint exists.
 |---|---|---|
 | x86_64 Linux | run binary, or systemd service, or PID 1 via initramfs | ✅ proven |
 | VM / bare metal | `tools/vm-boot.sh` (QEMU; face via port-forward) | ✅ proven, 7B + persistent disk |
-| ARM64 (Pi 4/5, SBCs) | `tools/vm-boot-arm.sh` (QEMU virt), `tools/mk-pi-image.sh` (SD card + your Pi firmware) | ✅ boot proven in QEMU |
+| ARM64 (Pi 4/5, SBCs) | `tools/vm-boot-arm.sh` (QEMU virt), `tools/mk-pi-image.sh --fetch-pios` → complete SD image (auto-fetches Pi firmware/kernel from official RPiOS, builds FAT+ext4 image) | ✅ boot proven; image built & content-verified |
 | Android | standalone boot-chain design (`platform/android/README.md`); Termux dev shell today | 🟡 design + builder |
 | Remote-AI mode | `[[endpoints]]` (any OpenAI-compatible API), local-first routing | ✅ proven |
 

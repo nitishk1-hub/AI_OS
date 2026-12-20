@@ -1,95 +1,223 @@
 #!/usr/bin/env bash
-# mk-pi-image.sh — build an AIOS boot image for Raspberry Pi 4/5 (standalone OS).
+# mk-pi-image.sh — build a complete AIOS SD-card image for Raspberry Pi 4/5.
 #
-# AIOS boots on the Pi as the OS itself: Pi firmware -> Pi kernel ->
-# AIOS initramfs -> aiosd (PID 1). No Raspberry Pi OS, no distro.
+# AIOS boots as the OS itself on the Pi:
+#   Pi firmware -> kernel8.img -> ext4 rootfs -> /init -> aiosd (PID 1)
 #
-# The Pi firmware requires the Pi's own kernel + firmware files, so this
-# script takes them as input (from any Raspberry Pi OS SD card / GitHub
-# rpi-firmware release):
+# Layout (same proven structure as Raspberry Pi OS, minus the OS):
+#   p1  FAT32  256 MiB  firmware + kernel8.img + config.txt + cmdline.txt
+#   p2  ext4     1 GiB  AIOS rootfs (busybox + aiosd + init + etc/ + var/)
 #
-#   ./tools/mk-pi-image.sh --firmware <dir-with-bcm2711-rp1_files> \
-#       --kernel <kernel8.img or Image file> [--out dist/aios-pi.img]
+# Inputs (cached under var/vm/pi/ — extracted ONCE from the official
+# Raspberry Pi OS Lite image; see --fetch-pios below):
+#   kernel8.img, bootcode.bin, start4*.elf, fixup4*.dat, backups/*.dtb,
+#   overlays/*.dtbo
+# These files are DOWNLOADED at build time, never committed to this repo
+# (kernel is GPL, firmware is BSD-3 — the operator's build fetches them).
 #
-# Typical --firmware contents (Pi 4): bootcode.bin, start.elf, start4.elf,
-# fixup4.dat, backups/*.dtb, overlays/*.dtbo. Pi 5 uses start4x.elf etc.
-#
-# Output: a raw SD-card image (FAT32 boot partition) you can dd to a card:
-#   sudo dd if=dist/aios-pi.img of=/dev/sdX bs=4M conv=fsync
+# Usage:
+#   ./tools/mk-pi-image.sh --fetch-pios     # download+extract Pi files (once)
+#   ./tools/mk-pi-image.sh                  # build dist/aios-pi.img
+#   ./tools/mk-pi-image.sh --smoke-test     # also boot the rootfs tree in QEMU
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PI="${ROOT}/var/vm/pi"
 OUT="${ROOT}/dist/aios-pi.img"
-FIRMWARE=""
-KERNEL=""
-INITRD="${ROOT}/var/vm/aios-initrd-arm64.cpio.gz"
-
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --firmware) FIRMWARE="$2"; shift 2;;
-    --kernel) KERNEL="$2"; shift 2;;
-    --initrd) INITRD="$2"; shift 2;;
-    --out) OUT="$2"; shift 2;;
-    *) echo "unknown arg: $1" >&2; exit 1;;
+SMOKE=0
+FETCH=0
+for arg in "$@"; do
+  case "$arg" in
+    --fetch-pios) FETCH=1;;
+    --smoke-test) SMOKE=1;;
+    --out) shift_next=1;;
   esac
 done
 
-[[ -n "$FIRMWARE" && -d "$FIRMWARE" ]] || { echo "usage: mk-pi-image.sh --firmware <dir> --kernel <file> [--out <img>]"; exit 1; }
-[[ -n "$KERNEL" && -f "$KERNEL" ]] || { echo "missing --kernel (kernel8.img / Image for your Pi model)"; exit 1; }
-[[ -f "$INITRD" ]] || { echo "building ARM64 initramfs first..."; "$ROOT/tools/vm-boot-arm.sh" --build; }
+# ---------------------------------------------------------------- fetch inputs
+if [[ "$FETCH" == "1" ]]; then
+  mkdir -p "$PI"
+  IMG_XZ="$PI/rpios-lite.img.xz"
+  if [[ ! -f "$IMG_XZ" ]]; then
+    echo "fetching official Raspberry Pi OS Lite (64-bit) image ..."
+    BASE="https://downloads.raspberrypi.com/raspios_lite_arm64/images"
+    DIR="$(curl -s "$BASE/" | grep -oE 'href="raspios_lite_arm64-[0-9-]+/"' | tail -1 | grep -oE '[0-9-]+')"
+    FILE="$(curl -s "$BASE/$DIR/" | grep -oE 'href="[0-9-]+-raspios-trixie-arm64-lite\.img\.xz"' | head -1 | sed 's/href="//;s/"//')"
+    curl -L --fail -o "$IMG_XZ" "$BASE/$DIR/$FILE"
+    curl -sL -o "$IMG_XZ.sha256" "$BASE/$DIR/$FILE.sha256"
+    ( cd "$PI" && sha256sum -c "$(basename "$IMG_XZ").sha256" )
+  fi
+  echo "extracting boot partition (needs sudo for loop mount) ..."
+  MNT="$PI/.mnt"
+  # NOTE: the .xz must be decompressed before losetup can partition it.
+  xz -dkf "$IMG_XZ"
+  RAW="${IMG_XZ%.xz}"
+  sudo mkdir -p "$MNT" "$PI/files"
+  LOOP=$(sudo losetup -Pf --show "$RAW")
+  sudo mount "${LOOP}p1" "$MNT"
+  cp "$MNT/kernel8.img" "$PI/files/"
+  for f in bootcode.bin start4.elf start4x.elf start8.elf start8b.elf fixup4.dat fixup4x.dat fixup.dat; do
+    [[ -f "$MNT/$f" ]] && cp "$MNT/$f" "$PI/files/" || true
+  done
+  # dtb location changed across RPiOS generations: new layout puts *.dtb at
+  # the FAT root; older ones under backups/. Handle both, keep both in cache.
+  mkdir -p "$PI/files/backups" "$PI/files/overlays"
+  for d in "$MNT"/*.dtb; do [[ -f "$d" ]] && { cp "$d" "$PI/files/"; cp "$d" "$PI/files/backups/"; }; done
+  [[ -d "$MNT/backups" ]] && for d in "$MNT"/backups/*.dtb; do [[ -f "$d" ]] && cp "$d" "$PI/files/backups/"; done
+  [[ -d "$MNT/overlays" ]] && cp "$MNT"/overlays/*.dtbo "$PI/files/overlays/" 2>/dev/null || true
+  sudo umount "$MNT"
+  sudo losetup -d "$LOOP"
+  rm -rf "$MNT" "$RAW" "$IMG_XZ" "$IMG_XZ.sha256"
+  sudo chown -R "$(id -un):$(id -gn)" "$PI/files"
+  echo "Pi inputs cached in $PI/files:"
+  ls "$PI/files" | head -8
+  exit 0
+fi
 
+# ---------------------------------------------------------------- prerequisites
+[[ -f "$PI/files/kernel8.img" ]] || { echo "run first: $0 --fetch-pios"; exit 1; }
+command -v sfdisk >/dev/null || { echo "need sfdisk (apt: util-linux)"; exit 1; }
+command -v mkfs.fat >/dev/null || { echo "need mkfs.fat (apt: dosfstools)"; exit 1; }
+command -v mcopy >/dev/null || { echo "need mcopy (apt: mtools)"; exit 1; }
+command -v mke2fs >/dev/null || { echo "need mke2fs (apt: e2fsprogs)"; exit 1; }
+
+if [[ ! -f "$ROOT/target/aarch64-unknown-linux-gnu/release/aiosd" ]]; then
+  echo "cross-building aiosd ..."
+  (
+    cd "$ROOT"
+    export PATH="$HOME/.cargo/bin:$PATH"
+    export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+    export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
+    cargo build --release -p aiosd --target aarch64-unknown-linux-gnu
+  )
+fi
+
+# ---------------------------------------------------------------- rootfs tree (p2)
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+RT="$WORK/rootfs"
+mkdir -p "$RT"/{bin,etc,lib,lib64,usr/lib,sbin,var/services,var/memory,var/growth,var/apps,notes,proc,sys,dev,tmp}
 
-# --- FAT32 boot partition (~512 MiB) ---
-truncate -s 512M "$WORK/boot.fat"
-mkfs.fat -F 32 "$WORK/boot.fat"
+cp "$ROOT/target/aarch64-unknown-linux-gnu/release/aiosd" "$RT/aiosd"
+cp "$ROOT/var/vm/busybox-aarch64" "$RT/bin/busybox"
+chmod +x "$RT/bin/busybox" "$RT/aiosd"
 
-mkdir -p "$WORK/mnt"
-# mount needs root; use mcopy/mtools if available, else instruct
-if command -v mcopy >/dev/null; then
-  # mtools: no root needed
-  export MTOOLSRC=""
-  mcopy -i "$WORK/boot.fat" "$FIRMWARE"/bootcode.bin ::/ 2>/dev/null || true
-  for f in start4.elf start4x.elf start8.elf start.elf fixup4.dat fixup4x.dat fixup.dat; do
-    [[ -f "$FIRMWARE/$f" ]] && mcopy -i "$WORK/boot.fat" "$FIRMWARE/$f" "::/$f"
-  done
-  mkdir -p "$WORK/dtb"
-  [[ -d "$FIRMWARE/backups" ]] && for d in "$FIRMWARE"/backups/*.dtb; do mcopy -i "$WORK/boot.fat" "$d" "::/$(basename "$d")"; done
-  [[ -d "$FIRMWARE/overlays" ]] && mmd -i "$WORK/boot.fat" ::/overlays
-  # kernel: Pi firmware looks for kernel8.img (or Image + kernel= line)
-  if [[ "$KERNEL" == *.img ]]; then
-    mcopy -i "$WORK/boot.fat" "$KERNEL" "::/kernel8.img"
-    KNAME="kernel8.img"
-  else
-    mcopy -i "$WORK/boot.fat" "$KERNEL" "::/Image"
-    KNAME="Image"
-  fi
-  mcopy -i "$WORK/boot.fat" "$INITRD" "::/aios-initrd-arm64.cpio.gz"
-  cat > "$WORK/config.txt" <<'EOF'
-# AIOS standalone config (Raspberry Pi 4/5, 64-bit)
-arm_64bit=1
-dtoverlay=miniuart-bt
-enable_uart=1
-# boot AIOS: kernel + initramfs, aiosd becomes PID 1
-kernel=Image
-initramfs aios-initrd-arm64.cpio.gz followkernel
-# UART console for headless viewing (115200 on GPIO 14/15)
-enable_gic=1
-uart_2ndstage=1
+# glibc runtime for aiosd
+for lib in libc.so.6 libm.so.6 libgcc_s.so.1 libgomp.so.1 libstdc++.so.6 libpthread.so.0; do
+  [[ -e "/usr/aarch64-linux-gnu/lib/$lib" ]] && cp "/usr/aarch64-linux-gnu/lib/$lib" "$RT/usr/lib/"
+done
+cp /usr/aarch64-linux-gnu/lib/libc.so.6 "$RT/lib/" 2>/dev/null || true
+cp /usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1* "$RT/lib64/" 2>/dev/null || true
+# musl runtime for busybox
+cp "$ROOT"/var/vm/musl-arm/* "$RT/lib/" 2>/dev/null || true
+
+cp "$ROOT/etc/config.toml" "$RT/etc/config.toml"
+# VM/Pi config: no local model by default (add one via fetch-model.sh or use a remote endpoint)
+python3 - "$RT/etc/config.toml" <<'EOF'
+import sys, re
+p = sys.argv[1]
+s = open(p).read()
+s = re.sub(r'(?m)^enabled = true$', 'enabled = false', s, count=0)  # conservative: caller tunes
+s = re.sub(r'(?m)^model_path = .*$', 'model_path = ""', s)
+s = re.sub(r'(?m)^allow_private_network = .*$', 'allow_private_network = true', s)
+open(p, "w").write(s)
 EOF
-  # adjust kernel= line if we used kernel8.img
-  if [[ "$KNAME" == "kernel8.img" ]]; then
-    sed -i 's/^kernel=Image/kernel=kernel8.img/' "$WORK/config.txt"
-  fi
-  mcopy -i "$WORK/boot.fat" "$WORK/config.txt" "::/config.txt"
-  cp "$WORK/boot.fat" "$OUT"
-  echo ""
-  echo "Pi image ready: $OUT"
-  echo "Write it:       sudo dd if=$OUT of=/dev/sdX bs=4M conv=fsync"
-  echo "View console:   serial UART (GPIO14/15, 115200) — AIOS self-check runs at boot"
-else
-  echo "mtools (mcopy) not found — install it (sudo apt install mtools)." >&2
-  echo "Boot partition contents prepared at: $WORK (copy manually to a FAT32 partition)" >&2
-  exit 1
+# brain off unless a model exists on the card (user can add later)
+sed -i '/^\[brain\]/,/^\[/{s/^enabled = .*/enabled = false/}' "$RT/etc/config.toml"
+
+cat > "$RT/init" <<'EOF'
+#!/bin/busybox sh
+/bin/busybox --install -s /bin/ 2>/dev/null
+/bin/busybox --install -s /sbin/ 2>/dev/null
+mount -t proc none /proc
+mount -t sysfs none /sys
+mount -t devtmpfs none /dev 2>/dev/null
+mount -t tmpfs none /tmp
+# AIOS workspace lives at / on the Pi root partition
+echo ""
+echo "======================================================"
+echo "  AIOS standalone boot (Raspberry Pi) — aiosd is PID 1"
+echo "======================================================"
+echo ""
+cd /
+/aiosd demo 2>&1 | tail -25
+echo ""
+echo "======================================================"
+echo "  AIOS on Pi ready. Face: aiosd face (network up = host browse)"
+echo "======================================================"
+exec /bin/sh
+EOF
+chmod +x "$RT/init"
+
+# ---------------------------------------------------------------- smoke test (optional)
+if [[ "$SMOKE" == "1" ]]; then
+  echo "--- smoke-testing rootfs tree as initramfs in QEMU (arm64) ---"
+  ( cd "$RT" && find . | cpio -o -H newc 2>/dev/null | gzip > "$WORK/smoke.cpio.gz" )
+  KERNEL_ARM="${ROOT}/var/vm/vmlinuz-arm64"
+  timeout 240 qemu-system-aarch64 -M virt -cpu max \
+    -kernel "$KERNEL_ARM" -initrd "$WORK/smoke.cpio.gz" \
+    -append "console=ttyAMA0 panic=-1 quiet aios-ci" \
+    -nographic -m 2048 -smp 2 -no-reboot 2>&1 | grep -E "AIOS|sandbox|ok=|Power down|panic" | head -8 || true
 fi
+
+# ---------------------------------------------------------------- assemble image
+BOOT_FAT="$WORK/boot.fat"
+ROOTFS_EXT4="$WORK/rootfs.ext4"
+truncate -s 256M "$BOOT_FAT"
+mkfs.fat -F 32 "$BOOT_FAT"
+
+# firmware + kernel into FAT (mtools, no root)
+for f in bootcode.bin start4.elf start4x.elf start8.elf start8b.elf fixup4.dat fixup4x.dat fixup.dat; do
+  [[ -f "$PI/files/$f" ]] && mcopy -i "$BOOT_FAT" "$PI/files/$f" "::/$f"
+done
+mcopy -i "$BOOT_FAT" "$PI/files/kernel8.img" "::/kernel8.img"
+mmd -i "$BOOT_FAT" ::/backups ::/overlays
+# dtbs at FAT root (new firmware) AND mirrored to backups/ (older firmware)
+for d in "$PI/files"/*.dtb; do
+  [[ -f "$d" ]] && { mcopy -i "$BOOT_FAT" "$d" "::/$(basename "$d")"; mcopy -i "$BOOT_FAT" "$d" "::/backups/$(basename "$d")"; }
+done
+for d in "$PI/files"/overlays/*.dtbo; do [[ -f "$d" ]] && mcopy -i "$BOOT_FAT" "$d" "::/overlays/$(basename "$d")"; done
+
+cat > "$WORK/config.txt" <<'EOF'
+# AIOS standalone config — Raspberry Pi 4 / 5 (64-bit)
+arm_64bit=1
+kernel=kernel8.img
+enable_uart=1
+uart_2ndstage=1
+# AIOS is the OS: rootfs on p2, no Raspberry Pi OS involved
+dtoverlay=miniart-bt
+EOF
+mcopy -i "$BOOT_FAT" "$WORK/config.txt" "::/config.txt"
+
+# single-line cmdline (Pi firmware requirement)
+printf 'console=serial0,115200 console=tty1 rw root=/dev/mmcblk0p2 rootwait' > "$WORK/cmdline.txt"
+mcopy -i "$BOOT_FAT" "$WORK/cmdline.txt" "::/cmdline.txt"
+
+truncate -s 1073741824 "$ROOTFS_EXT4"   # mke2fs -d needs a pre-sized file
+mke2fs -q -d "$RT" -L AIOSROOT -m 1 "$ROOTFS_EXT4"
+
+# final image: MBR, p1 FAT32 @ 4MiB (256MiB), p2 Linux (rest, 1GiB fs)
+mkdir -p "$ROOT/dist"
+IMG="$OUT"
+# 8192 + 524288 (p1) + 2097152 (p2) = 2629632 sectors needed; 1400M = 2867200
+truncate -s 1400M "$IMG"
+{
+  echo "label: dos"
+  echo "unit: sectors"
+  echo "start=8192, size=524288, type=c"   # p1: 4MiB..260MiB FAT32 (LBA)
+  echo "start=532480, size=2097152, type=83" # p2: 260MiB..1.3GiB Linux
+} | sfdisk "$IMG"
+
+dd if="$BOOT_FAT" of="$IMG" bs=512 seek=8192 conv=notrunc status=none
+dd if="$ROOTFS_EXT4" of="$IMG" bs=512 seek=532480 conv=notrunc status=none
+
+( cd "$ROOT/dist" && sha256sum aios-pi.img > aios-pi.img.sha256 )
+echo ""
+echo "======================================================"
+echo " AIOS Pi image: $OUT ($(du -h "$IMG" | cut -f1))"
+echo " checksum:      dist/aios-pi.img.sha256"
+echo ""
+echo " Flash:  sudo dd if=$OUT of=/dev/sdX bs=4M conv=fsync"
+echo " Boot:   insert card, power Pi, watch serial/HDMI console"
+echo " After:  aiosd endpoints (remote AI), fetch-model.sh (local AI)"
+echo "======================================================"
