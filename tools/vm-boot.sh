@@ -25,12 +25,15 @@ MODEL_DIR="${ROOT}/var/models"
 
 AI=0
 BUILD_ONLY=0
+CI=0
 for arg in "$@"; do
   case "$arg" in
     --ai) AI=1 ;;
     --build) BUILD_ONLY=1 ;;
+    --ci) CI=1 ;;
   esac
 done
+[[ "${CI}" == "1" ]] && export CI
 
 if [[ "${AI}" == "1" ]]; then
   VM_RAM="${VM_RAM:-12288}"
@@ -166,6 +169,10 @@ echo "======================================================"
 echo "  AIOS AI boot complete. Persistent state on /data."
 echo "  'poweroff -f' to shut down; state survives reboot."
 echo "======================================================"
+if grep -q aios-ci /proc/cmdline; then
+  sync
+  /sbin/poweroff -f
+fi
 exec /bin/sh
 EOF
   chmod +x init
@@ -205,6 +212,10 @@ echo ""
 echo "======================================================"
 echo "  AIOS boot complete. 'poweroff -f' to shut down."
 echo "======================================================"
+if grep -q aios-ci /proc/cmdline; then
+  sync
+  /sbin/poweroff -f
+fi
 exec /bin/sh
 EOF
   chmod +x init
@@ -223,19 +234,28 @@ if [[ ! -r "${KERNEL_USE}" ]]; then
   exit 1
 fi
 
+APPEND="console=ttyS0 panic=-1 quiet"
+[[ "${CI}" == "1" ]] && APPEND="${APPEND} aios-ci"
 QEMU_ARGS=(
   -kernel "${KERNEL_USE}"
   -initrd "${INITRD}"
-  -append "console=ttyS0 panic=-1 quiet"
+  -append "${APPEND}"
   -nographic
   -m "${VM_RAM}" -smp "${VM_CPUS}"
   -no-reboot
 )
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+  QEMU_ARGS+=( -enable-kvm )
+fi
 if [[ "${AI}" == "1" ]]; then
   QEMU_ARGS+=( -drive "file=${DATA_IMG},if=virtio,format=raw,index=0,media=disk" )
   # llama.cpp builds with -march=native; the default qemu64 CPU lacks AVX2/FMA
-  # and the binary would die with SIGILL. Expose the host CPU instead.
-  QEMU_ARGS+=( -cpu host )
+  # and the binary would die with SIGILL. Expose the host CPU instead (KVM only).
+  if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+    QEMU_ARGS+=( -cpu host )
+  else
+    echo "WARN: no KVM; TCG cannot emulate -cpu host — AI mode may SIGILL" >&2
+  fi
 fi
 
 exec qemu-system-x86_64 "${QEMU_ARGS[@]}"
