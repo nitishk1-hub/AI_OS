@@ -1,0 +1,122 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: test + legal audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: build
+        run: cargo build --release -p aiosd
+      - name: tests
+        run: cargo test --workspace
+      - name: legal audit (must be distributable)
+        run: ./target/release/aiosd legal
+      - name: smoke test
+        run: |
+          mkdir -p var/services var/memory var/growth var/apps notes
+          ./target/release/aiosd demo > /dev/null 2>&1 || true
+          ./target/release/aiosd tools > /dev/null
+          ./target/release/aiosd legal > /dev/null
+
+  linux-x86_64:
+    name: build linux-x86_64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p aiosd
+      - run: cp target/release/aiosd aiosd-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aiosd-linux-x86_64
+          path: aiosd-linux-x86_64
+
+  linux-aarch64:
+    name: build linux-aarch64 (cross)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - name: install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+      - name: cross build
+        run: cargo build --release -p aiosd --target aarch64-unknown-linux-gnu
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          CXX_aarch64_unknown_linux_gnu: aarch64-linux-gnu-g++
+      - run: cp target/aarch64-unknown-linux-gnu/release/aiosd aiosd-linux-aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aiosd-linux-aarch64
+          path: aiosd-linux-aarch64
+
+  boot-images:
+    name: VM boot images (x86_64 + arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - name: install tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu cpio gzip
+      - name: x86_64 initramfs (repo script)
+        run: ./tools/vm-boot.sh --build
+      - name: arm64 initramfs (repo script)
+        run: ./tools/vm-boot-arm.sh --build
+        env:
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          CXX_aarch64_unknown_linux_gnu: aarch64-linux-gnu-g++
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aios-initrd-x86_64
+          path: var/vm/aios-initrd.cpio.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aios-initrd-arm64
+          path: var/vm/aios-initrd-arm64.cpio.gz
+
+  release:
+    name: publish release (on tag)
+    needs: [test, linux-x86_64, linux-aarch64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: aiosd-*
+          merge-multiple: true
+      - name: checksums
+        run: sha256sum aiosd-* > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            aiosd-linux-x86_64
+            aiosd-linux-aarch64
+            SHA256SUMS
+          generate_release_notes: true

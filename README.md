@@ -1,7 +1,17 @@
-# AIOS — an agent-first operating layer
+# AIOS — an agent-first operating system
 
-AIOS is an operating system for running AI and its tools, where **the agent
-is the init process**: intents come in, capability-checked syscalls go out.
+AIOS is a standalone operating system where **the agent is the init
+process**: intents come in, capability-checked syscalls go out. One binary,
+every platform — x86_64 Linux, ARM64 (Raspberry Pi), VMs, and (by design)
+Android phones as a boot-target OS, *not* an app. The OS thinks in its own
+binary (in-process llama.cpp brain, no servers), speaks to remote AI APIs
+as fallback, shows a Jarvis-style living face, updates itself with user
+approval, and carries a hardcoded legal-compliance layer.
+
+- 🌐 Public repo: <https://github.com/nitishk1-hub/AI_OS>
+- 📦 Prebuilt binaries + boot images: [Releases](https://github.com/nitishk1-hub/AI_OS/releases)
+- ⚖️ License: MIT (code) · models: Apache-2.0 (Qwen2.5) · run `aiosd legal`
+
 The long-term plan (Path A → B) is to remove the dependency on
 general-purpose OS conventions by building the entire OS *logic*
 platform-independently, with the host OS reduced to a replaceable driver
@@ -80,21 +90,34 @@ absolute paths outside the jail, no `find -exec`.
 
 ```sh
 cargo build --release
-./target/release/aiosd init              # writes etc/config.toml
-./target/release/aiosd demo              # v1–v4 self-check incl. policy probes
+./target/release/aiosd demo              # full self-check incl. policy probes
 ./target/release/aiosd tools             # the syscall table
-./target/release/aiosd chat "list notes" # offline planner (no model needed)
-./target/release/aiosd repl              # interactive
+./target/release/aiosd chat "list notes" # agent turn (offline planner w/o model)
 
-# model-driven (any OpenAI-compatible endpoint), configure in etc/config.toml:
-#   [agent] base_url = "http://127.0.0.1:11434/v1"   # or [[endpoints]] for routing
-#   [memory] embed_base_url/embed_model for vector recall
+# the AI: local brain (in-process, no server) or remote API — your choice:
+./tools/fetch-model.sh 1.5b              # download a Qwen2.5 GGUF (Apache-2.0)
+./target/release/aiosd brain ask "hi"    # local, in-process
+./target/release/aiosd endpoints         # show routing: local-first, remote fallback
+# remote: add [[endpoints]] in etc/config.toml + export AIOS_API_KEY=...
+
+# the face (Jarvis-style orb, voice-first, http://127.0.0.1:9811):
+./target/release/aiosd face
+
+# standalone OS in a VM (aiosd = PID 1, no host OS):
+./tools/vm-boot.sh --ai                  # x86_64, 7B brain, persistent state
+./tools/vm-boot-arm.sh --ci              # ARM64 (Pi-class)
+
+# build everything for distribution:
+./tools/build-all.sh                     # -> dist/aios-*/ (binaries + images + docs)
 
 # service lifecycle:
 ./target/release/aiosd services list
 ./target/release/aiosd approve <name>            # admin gate
-./target/release/aiosd services run <name>
 ./target/release/aiosd rollback <name>
+
+# updates (AI-managed, user-approved) and compliance:
+./target/release/aiosd update check
+./target/release/aiosd legal                   # hardcoded policy + repo audit
 
 # TCP tool bus (read-only actor, token-gated): set [serve] ipc_token, then
 ./target/release/aiosd serve
@@ -158,4 +181,19 @@ automatically; speech synthesis and STT work whenever an audio endpoint exists.
 - `execve` must stay in the syscall allowlist (needed for the initial
   exec), so a compromised allowlisted binary is the residual trust
   boundary; v1-of-v2 mitigations: `find -exec` disabled, path checks.
-- Seccomp BPF is x86_64-only; other arches fall to `rlimit`.
+- Seccomp BPF: x86_64 + aarch64 syscall tables; other arches fall to `rlimit`.
+
+## Standalone-OS targets
+
+| target | how | status |
+|---|---|---|
+| x86_64 Linux | run binary, or systemd service, or PID 1 via initramfs | ✅ proven |
+| VM / bare metal | `tools/vm-boot.sh` (QEMU; face via port-forward) | ✅ proven, 7B + persistent disk |
+| ARM64 (Pi 4/5, SBCs) | `tools/vm-boot-arm.sh` (QEMU virt), `tools/mk-pi-image.sh` (SD card + your Pi firmware) | ✅ boot proven in QEMU |
+| Android | standalone boot-chain design (`platform/android/README.md`); Termux dev shell today | 🟡 design + builder |
+| Remote-AI mode | `[[endpoints]]` (any OpenAI-compatible API), local-first routing | ✅ proven |
+
+Legal: every distribution must pass `aiosd legal` (hardcoded policy:
+permissive-license deps only, attribution files mandatory, robots.txt
+always honored, no telemetry, AS-IS warranty). Engineering hygiene, not
+legal advice.
