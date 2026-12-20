@@ -112,6 +112,7 @@ dependencies = [
  "aios-brain",
  "aios-core",
  "aios-growth",
+ "aios-host-android",
  "aios-host-linux",
  "aios-memory",
  "aios-services",

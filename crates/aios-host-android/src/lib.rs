@@ -17,7 +17,9 @@
 pub mod contract;
 pub mod device;
 pub mod media;
+pub mod bootimg;
 
 pub use contract::BridgeMsg;
 pub use device::{DevicePolicy, Tier};
 pub use media::{Persona, Tone};
+pub use bootimg::{AndroidBootTool, BootImageInfo};

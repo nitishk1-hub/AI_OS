@@ -20,6 +20,7 @@ license = "MIT"
 [workspace.dependencies]
 aios-core = { path = "crates/aios-core" }
 aios-host-linux = { path = "crates/aios-host-linux" }
+aios-host-android = { path = "crates/aios-host-android" }
 aios-agent = { path = "crates/aios-agent" }
 aios-memory = { path = "crates/aios-memory" }
 aios-services = { path = "crates/aios-services" }

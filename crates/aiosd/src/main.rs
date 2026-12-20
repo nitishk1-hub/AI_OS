@@ -19,6 +19,7 @@ use aios_agent::scheduler::{EndpointSpec, InferTool, Scheduler};
 use aios_agent::{run_turn_native, ChatMessage, NativeItem};
 use aios_core::{clip, Audit, Capability, Invocation, Policy, ToolBus};
 use aios_host_linux::{ExecTool, FsTool, PkgConfig, PkgTool, SysInfoTool, WebTool};
+use aios_host_android::AndroidBootTool;
 use aios_memory::{Embedder, MemoryTool, Store};
 use aios_services::{grant_for, run_service, Service, ServiceStore, SvcTool};
 use aios_growth::{reflect, AddonCallTool, AppTool, GrowthStore, GrowthTool, Ingestor, runner::HEAL_AFTER};
@@ -380,6 +381,8 @@ fn boot() -> Result<Os, String> {
         policy.allow(actor, Capability::Device { what: "web".into() });
         // .deb package installation (runtime-fetched, license-reported; aios-host-linux/src/pkg.rs)
         policy.allow(actor, Capability::Device { what: "pkg".into() });
+        // Android boot-image surgery (vendor-kernel reuse; aios-host-android/src/bootimg.rs)
+        policy.allow(actor, Capability::Device { what: "android".into() });
     }
     policy.allow("ipc", Capability::Fs { root: jail_s.clone(), read: true, write: false });
     policy.allow("ipc", Capability::SysInfo);
@@ -440,6 +443,8 @@ fn boot() -> Result<Os, String> {
             root: root.clone(),
         })));
     }
+    // Android device adaptation (boot-image inspect/pack — vendor kernel reuse)
+    bus.register(Arc::new(AndroidBootTool::new(&root)));
 
     let bus = Arc::new(bus);
 

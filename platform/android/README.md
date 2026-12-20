@@ -49,14 +49,46 @@ Android permissions.
    capabilities, loads a phone-sized model (0.5B–1.5B q4), and the face
    renders on the panel.
 
+## Supporting ALL devices — the 4-layer strategy
+
+Writing a driver per phone is the wrong strategy (undocumented panels/GPUs
+make it impossible). Instead, layers — most devices need NO new code:
+
+| layer | coverage | mechanism |
+|---|---|---|
+| **1. Stock-kernel reuse** | ~90% of devices | Keep the device's own kernel (it already contains every vendor driver — GPL forces sources). Replace ONLY the ramdisk with AIOS's. Tool: `android.boot` (below) |
+| **2. GKI + vendor modules** | Android 12+ | Device boots a generic kernel image + vendor `.ko` modules from `vendor_boot.img`; AIOS initramfs loads the vendor modules |
+| **3. Community mainline** | 250+ devices | postmarketOS-style device packages (kernel + DT + firmware, permissively licensed); AIOS consumes them like `pkg` consumes .debs |
+| **4. AI-written drivers** | genuine gaps on documented hardware | When dmesg shows a missing driver AND the hardware is documented (datasheet/downstream source exists), the AI drafts/ports the driver; user flashes, iterates via serial logs |
+
+The AI orchestrates all four through the bus — the growth philosophy
+applied to hardware adaptation: detect → plan → surgery/build → test →
+rollback.
+
+### `android.boot` — boot-image surgery (built, tested)
+
+```bash
+# inspect a stock boot.img: version, sections, cmdline, dtb
+aiosd call android.boot '{"op":"inspect","path":"var/android/boot.img"}'
+
+# pack it with the AIOS ramdisk — kernel/second/dtb preserved byte-for-byte
+aiosd call android.boot '{"op":"pack","path":"var/android/boot.img",
+  "ramdisk":"var/android/aios-ramdisk.gz","out":"var/android/boot-aios.img"}'
+# then: fastboot flash boot boot-aios.img  (unlocked bootloader required)
+```
+
+Handles boot image v0/v1/v2. v3/v4 (vendor_boot split, Android 13+) is
+detected and reported honestly, not mangled — that flow (layer 2) is next.
+
 ## What must exist per device (honest status)
 
 - [x] OS layer (bus, policy, brain, memory, services, face) — done, platform-free
 - [x] Android adapter contracts (`aios-host-android`: device, appctl, media, personas)
 - [x] aarch64 standalone boot path — proven in QEMU (`tools/vm-boot-arm.sh`)
-- [ ] device kernel matrix (per-phone driver support) — per-device work
+- [x] boot-image surgery tool (`android.boot`: inspect/pack, v0-v2, unit-tested)
+- [ ] v3/v4 vendor_boot module-loading flow (layer 2)
+- [ ] device kernel matrix (per-phone validation) — per-device work, AI-orchestrated
 - [ ] DRM/fbdev face backend for panel output (today: headless + remote face over USB networking)
-- [ ] `mk-android-boot.sh` automation (unpack/swap/repack) — designed above
 
 ## Legal
 

@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 aios-core.workspace = true
 aios-host-linux.workspace = true
+aios-host-android.workspace = true
 aios-agent.workspace = true
 aios-memory.workspace = true
 aios-services.workspace = true
