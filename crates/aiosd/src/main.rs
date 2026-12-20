@@ -26,6 +26,8 @@ use aios_growth::{reflect, AddonCallTool, AppTool, GrowthStore, GrowthTool, Inge
 mod jarvis;
 mod update;
 
+mod face;
+
 mod native_bridge;
 use jarvis::VoiceCfg;
 use native_bridge::{BrainCfg, NativeBridge};
@@ -130,6 +132,12 @@ struct ServeCfg {
     bind: String,
     ipc_token: String,
     ipc_allow_exec: bool,
+    #[serde(default = "default_face_bind")]
+    face_bind: String,
+}
+
+fn default_face_bind() -> String {
+    "127.0.0.1:9811".to_string()
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -172,7 +180,7 @@ impl Default for ServicesCfg {
     fn default() -> Self { ServicesCfg { run_at_boot: true, allow_self_approve: false } }
 }
 impl Default for ServeCfg {
-    fn default() -> Self { ServeCfg { bind: "127.0.0.1:9810".into(), ipc_token: String::new(), ipc_allow_exec: false } }
+    fn default() -> Self { ServeCfg { bind: "127.0.0.1:9810".into(), ipc_token: String::new(), ipc_allow_exec: false, face_bind: default_face_bind() } }
 }
 #[derive(Debug, Deserialize)]
 #[serde(default)]
@@ -834,6 +842,33 @@ fn save_history(history: &mut Vec<ChatMessage>) {
     let _ = std::fs::write(history_path(), serde_json::to_vec_pretty(&tail).unwrap_or_default());
 }
 
+impl Os {
+    /// One-shot raw generation through the in-process brain (face /ask).
+    fn bridge_ask(&self, prompt: &str) -> Result<String, String> {
+        let b = self.bridge.as_ref().ok_or("brain is disabled in config ([brain].enabled)")?;
+        b.lock().map_err(|e| e.to_string())?.ask(prompt)
+    }
+}
+
+/// Full agent turn for the face UI: runs the normal intent pipeline and
+/// streams state transitions (thinking -> tool* -> speak -> idle) to any
+/// connected faces. No-op event emission when no face is connected.
+fn run_chat_for_face(os: &mut Os, prompt: &str) -> Result<String, String> {
+    face::emit_state("thinking", "agent turn started");
+    let mut history = load_history();
+    let rep = run_intent(os, &mut history, prompt);
+    for t in &rep.trace {
+        if let Some(call) = t.strip_prefix("->") {
+            face::emit_state("tool", call.trim());
+        }
+    }
+    face::emit_answer(&rep.answer);
+    face::emit_state("speak", "answer ready");
+    face::emit_state("idle", "");
+    save_history(&mut history);
+    Ok(rep.answer)
+}
+
 fn cmd_chat(os: &Os, intent: &str) {
     println!("{}", boot_banner(os));
     let mut history = load_history();
@@ -1332,6 +1367,10 @@ fn main() {
         "brain" => cmd_brain(&os, &rest),
         "growth" => cmd_growth(&os, &rest),
         "reflect" => cmd_reflect(&os),
+        "face" => {
+            let bind = os.cfg.serve.face_bind.clone();
+            face::serve(os, bind)
+        }
         "update" => {
             match rest.first().map(String::as_str).unwrap_or("check") {
                 "check" => match update::check() {
@@ -1371,6 +1410,7 @@ fn main() {
                  \x20 aiosd serve                   TCP tool bus (actor 'ipc')\n\
                  \x20 aiosd update check            check remote for updates (read-only)\n\
                  \x20 aiosd update apply [--yes]    approved update: pull+build+backup\n\
+                 \x20 aiosd face                    Jarvis-style visual face (http UI + live events)\n\
                  \n\
                  (got: {other})"
             );
