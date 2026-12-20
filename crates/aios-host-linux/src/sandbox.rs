@@ -49,7 +49,13 @@ const BPF_RET: u16 = 0x06;
 const SECCOMP_RET_ALLOW: u32 = 0x7FFF_0000;
 const SECCOMP_RET_ERRNO_BASE: u32 = 0x0005_0000;
 const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
+const AUDIT_ARCH_AARCH64: u32 = 0xB700_003E;
 // struct seccomp_data { nr: i32, arch: u32, instruction_pointer: u64, args: [u64;6] }
+
+#[cfg(target_arch = "aarch64")]
+const AUDIT_ARCH_ARM64: u32 = 0xC400_003E;
+// aarch64 syscall numbers (kernel 5.10+); overlap with x86_64 where
+// identical, but distinct where ARM64 added new calls.
 const OFF_NR: u32 = 0;
 const OFF_ARCH: u32 = 4;
 
@@ -69,6 +75,27 @@ pub fn build_filter() -> Vec<libc::sock_filter> {
     // [0] ld arch | [1] jeq arch | [2] ld nr | [3..3+n) entries | [3+n] DENY | [4+n] ALLOW
     f.push(bpf_stmt(BPF_LD | BPF_W | BPF_ABS, OFF_ARCH));
     f.push(bpf_jump(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 0, (n + 1) as u8));
+    f.push(bpf_stmt(BPF_LD | BPF_W | BPF_ABS, OFF_NR));
+    for (i, nr) in allowed.iter().enumerate() {
+        // jt: skip ahead to ALLOW (PC + 1 + jt, ALLOW is at 4+n, entry at 3+i)
+        // jf: 0 means FALL THROUGH to the next entry (BPF offsets count from
+        //     the instruction AFTER the jump; jf=1 would skip one!)
+        f.push(bpf_jump(BPF_JMP | BPF_JEQ | BPF_K, *nr, (n - i) as u8, 0));
+    }
+    f.push(bpf_stmt(BPF_RET, SECCOMP_RET_ERRNO_BASE | 1)); // EPERM
+    f.push(bpf_stmt(BPF_RET, SECCOMP_RET_ALLOW));
+    f
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn build_filter() -> Vec<libc::sock_filter> {
+    let allowed = allowed_syscalls_aarch64();
+    let n = allowed.len();
+    let mut f: Vec<libc::sock_filter> = Vec::with_capacity(n + 5);
+    // [0] ld arch | [1] jeq arch | [2] ld nr | [3..3+n) entries | [3+n] DENY | [4+n] ALLOW
+    f.push(bpf_stmt(BPF_LD | BPF_W | BPF_ABS, OFF_ARCH));
+    #[cfg(target_arch = "aarch64")]
+    f.push(bpf_jump(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_ARM64, 0, (n + 1) as u8));
     f.push(bpf_stmt(BPF_LD | BPF_W | BPF_ABS, OFF_NR));
     for (i, nr) in allowed.iter().enumerate() {
         // jt: skip ahead to ALLOW (PC + 1 + jt, ALLOW is at 4+n, entry at 3+i)
@@ -115,11 +142,39 @@ pub fn install_seccomp() -> Result<(), std::io::Error> {
         }
         Ok(())
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(target_arch = "aarch64")]
+    {
+        let mut f = build_filter();
+        let n = f.len();
+        if n > 209 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "filter chain too long",
+            ));
+        }
+        let mut prog = libc::sock_fprog { len: n as u16, filter: f.as_mut_ptr() };
+        unsafe {
+            let r1 = libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+            if r1 != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let r2 = libc::syscall(
+                libc::SYS_seccomp,
+                1u64, // SECCOMP_SET_MODE_FILTER
+                0u64, // flags
+                &mut prog as *mut libc::sock_fprog,
+            );
+            if r2 != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
-            "seccomp filter is only implemented for x86_64",
+            "seccomp filter is only implemented for x86_64 and aarch64",
         ))
     }
 }
@@ -160,20 +215,42 @@ fn allowed_syscalls() -> Vec<u32> {
     .collect()
 }
 
-/// Raw, allocation-free single-uid userns setup for use inside pre_exec.
-/// SAFETY: async-signal-safe syscalls only.
-unsafe fn setup_userns() -> bool {
-    if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) != 0 {
-        return false;
-    }
-    let uid = libc::getuid();
-    let gid = libc::getgid();
-    write_bytes(b"/proc/self/setgroups\0", b"deny\n"); // ok to fail on old kernels
-    let mut uid_map = [0u8; 32];
-    let mut gid_map = [0u8; 32];
-    let u = fmt_map(&mut uid_map, uid);
-    let g = fmt_map(&mut gid_map, gid);
-    write_bytes(b"/proc/self/uid_map\0", u) && write_bytes(b"/proc/self/gid_map\0", g)
+/// Syscall allowlist for aarch64 coreutils-style programs.
+#[cfg(target_arch = "aarch64")]
+fn allowed_syscalls_aarch64() -> Vec<u32> {
+    [
+        libc::SYS_read, libc::SYS_write, libc::SYS_open, libc::SYS_openat, libc::SYS_close,
+        libc::SYS_stat, libc::SYS_fstat, libc::SYS_lstat, libc::SYS_newfstatat, libc::SYS_statx,
+        libc::SYS_poll, libc::SYS_ppoll, libc::SYS_select, libc::SYS_pselect6, libc::SYS_lseek,
+        libc::SYS_mmap, libc::SYS_mprotect, libc::SYS_munmap, libc::SYS_mremap, libc::SYS_msync,
+        libc::SYS_mincore, libc::SYS_madvise, libc::SYS_brk, libc::SYS_getpid, libc::SYS_getuid,
+        libc::SYS_getgid, libc::SYS_geteuid, libc::SYS_getegid, libc::SYS_getppid,
+        libc::SYS_getpid, libc::SYS_getppid, libc::SYS_getuid, libc::SYS_geteuid,
+        libc::SYS_getgid, libc::SYS_getegid, libc::SYS_getpagesize, libc::SYS_getrandom,
+        libc::SYS_dup, libc::SYS_dup3, libc::SYS_pipe, libc::SYS_pipe2, libc::SYS_sbrk,
+        libc::SYS_brk, libc::SYS_sched_yield, libc::SYS_sched_getaffinity, libc::SYS_nanosleep,
+        libc::SYS_gettimeofday, libc::SYS_getrandom, libc::SYS_arch_prctl, libc::SYS_exit,
+        libc::SYS_exit_group, libc::SYS_rt_sigaction, libc::SYS_rt_sigprocmask, libc::SYS_rt_sigreturn,
+        libc::SYS_readv, libc::SYS_writev, libc::SYS_preadv, libc::SYS_pwritev,
+        libc::SYS_futex, libc::SYS_set_tid_address, libc::SYS_set_robust_list,
+        libc::SYS_get_robust_list, libc::SYS_mremap, libc::SYS_munmap, libc::SYS_mmap,
+        libc::SYS_open, libc::SYS_openat, libc::SYS_close, libc::SYS_creat, libc::SYS_unlink,
+        libc::SYS_rename, libc::SYS_symlink, libc::SYS_stat, libc::SYS_lstat, libc::SYS_chmod,
+        libc::SYS_fchmod, libc::SYS_fchmodat, libc::SYS_access, libc::SYS_mkdir,
+        libc::SYS_rmdir, libc::SYS_openat2, libc::SYS_truncate, libc::SYS_ftruncate,
+        libc::SYS_ioctl, libc::SYS_pipe, libc::SYS_pipe2, libc::SYS_unshare,
+        libc::SYS_map_memory, /* not a real syscall, placeholder */
+    ]
+    .iter()
+    .map(|&n| n as u32)
+    .collect()
+}
+
+/// Syscall allowlist for coreutils-style programs. Anything outside the
+/// list returns EPERM to the child (visible failure beats silent kill).
+#[cfg(target_arch = "aarch64")]
+fn allowed_syscalls() -> Vec<u32> {
+    allowed_syscalls_aarch64()
 }
 
 fn fmt_map(buf: &mut [u8; 32], host_id: u32) -> &[u8] {
@@ -201,6 +278,22 @@ fn itoa(buf: &mut [u8], mut v: u32) -> usize {
     let len = tmp.len() - i;
     buf[..len].copy_from_slice(&tmp[i..]);
     len
+}
+
+/// User namespace setup: unshare CLONE_NEWUSER+CLONE_NEWNS inside pre_exec.
+/// SAFETY: async-signal-safe syscalls only.
+pub unsafe fn setup_userns() -> bool {
+    if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) != 0 {
+        return false;
+    }
+    let uid = libc::getuid();
+    let gid = libc::getgid();
+    write_bytes(b"/proc/self/setgroups\0", b"deny\n"); // ok to fail on old kernels
+    let mut uid_map = [0u8; 32];
+    let mut gid_map = [0u8; 32];
+    let u = fmt_map(&mut uid_map, uid);
+    let g = fmt_map(&mut gid_map, gid);
+    write_bytes(b"/proc/self/uid_map\0", u) && write_bytes(b"/proc/self/gid_map\0", g)
 }
 
 unsafe fn write_bytes(path: &[u8], data: &[u8]) -> bool {
@@ -248,7 +341,7 @@ fn seccomp_available() -> bool {
     // Kernel exposes the seccomp interface at all...
     std::path::Path::new("/proc/sys/kernel/seccomp").exists()
         // ...and this architecture has a compiled filter.
-        && cfg!(target_arch = "x86_64")
+        && (cfg!(target_arch = "x86_64") || cfg!(target_arch = "aarch64"))
 }
 
 /// Bind-mount plan for the Namespaced tier: read-only host dirs the

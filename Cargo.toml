@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/aios-core",
     "crates/aios-host-linux",
+    "crates/aios-host-android",
     "crates/aios-agent",
     "crates/aios-memory",
     "crates/aios-services",

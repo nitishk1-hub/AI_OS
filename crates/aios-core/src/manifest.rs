@@ -34,6 +34,14 @@ pub enum Capability {
     /// Use of a runtime-grown add-on (grown capability). Grant when the
     /// addon is approved; `name: "*"` is the admin wildcard.
     Addon { name: String },
+    /// Device-specific capability (media mic, camera, notification, app control).
+    /// The actual semantics are defined by the host adapter's device policy;
+    /// the core only enforces the grant exists.
+    Device { what: String },
+    /// Screen/capture capability: monitors or captures display content.
+    /// `region` defines a textual region descriptor (e.g. "full", "rect:100,200,500,600").
+    /// `format` is the output format ("ansi", "json", "text").
+    Screen { region: String, format: String },
 }
 
 /// Self-describing registration a tool provides to the bus.

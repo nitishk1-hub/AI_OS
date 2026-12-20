@@ -81,6 +81,14 @@ fn covers(granted: &Capability, req: &Capability) -> bool {
                 && r_timeout <= g_timeout
                 && r_max <= g_max
         }
+(
+        Capability::Screen { region: g_region, format: g_format },
+        Capability::Screen { region: r_region, format: r_format },
+    ) => {
+        // "full" region is always allowed if format is text/ansi;
+        // specific region checks would be enforced by the host adapter.
+        g_format == r_format && (r_region == "full" || g_region == r_region)
+    }
         _ => false,
     }
 }

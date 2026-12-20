@@ -247,6 +247,59 @@ impl GrowthStore {
         Ok(())
     }
 
+    /// Attempt to auto-exit quarantine: re-health-test the quarantined
+    /// addon; if it passes, promote it back to live.
+    pub fn auto_exit_quarantine(&self, name: &str) -> Result<(), String> {
+        // Check if the addon is currently quarantined
+        let q = self.root.join("quarantine");
+        let q_manifest = q.join(format!("{name}.json"));
+        let q_bin = q.join(format!("{name}.bin"));
+        if !q_manifest.exists() && !q_bin.exists() {
+            return Err(format!("addon '{name}' is not in quarantine"));
+        }
+        // Read the addon definition from quarantine manifest or bin header
+        let addon_bytes = if q_manifest.exists() {
+            std::fs::read(&q_manifest).unwrap_or_else(|_| {
+                // Fall back: read first line from quarantined binary
+                let _ = std::fs::read(&q_bin);
+                Vec::new()
+            })
+        } else {
+            // No manifest; read first line from quarantined binary
+            let _ = std::fs::read(&q_bin);
+            Vec::new()
+        };
+        let addon: Addon = serde_json::from_slice(&addon_bytes).unwrap_or_else(|_| Addon {
+            name: name.to_string(),
+            description: String::new(),
+            input_hint: json!({"type":"object","properties":{"text":{"type":"string"}}}),
+            timeout_ms: 2000,
+            mem_mb: 256,
+            lang: "rust".to_string(),
+        });
+        let src_lang = if addon.lang == "python" { "py" } else { "rs" };
+        let bin_path = self.bin(name); // this points to var/growth/bin/{name}
+        // Copy quarantined binary to the bin dir for health testing
+        std::fs::copy(&q_bin, &bin_path).map_err(|e| format!("copy quarantined bin: {e}"))?;
+        if let Ok(()) = self.health(&addon, &bin_path) {
+            // Promote back to live: rename manifest and binary
+            let _ = std::fs::rename(&q_manifest, self.manifest("live", name));
+            let _ = std::fs::rename(&q_bin, &self.bin(name));
+            // Move source from quarantine state to live state if it exists
+            let q_src = self.source("quarantine", name, src_lang);
+            let live_src = self.source("live", name, src_lang);
+            let _ = std::fs::rename(&q_src, &live_src);
+            // Write state: 0 failures, "auto-exit from quarantine"
+            self.write_state(name, 0, "auto-exit from quarantine after manual rescue");
+            Ok(())
+        } else {
+            // Health failed: increment failure counter
+            let current_fails = self.read_state_fails(name);
+            self.write_state(name, current_fails + 1, "health failed during auto-exit attempt");
+            Err("auto-exit health probe failed".into())
+        }
+    }
+
     pub fn write_state(&self, name: &str, fails: u32, note: &str) {
         let _ = std::fs::write(
             self.root.join("state").join(format!("{name}.json")),

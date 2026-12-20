@@ -63,6 +63,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aios-host-android"
+version = "0.1.0"
+dependencies = [
+ "aios-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "aios-host-linux"
 version = "0.1.0"
 dependencies = [

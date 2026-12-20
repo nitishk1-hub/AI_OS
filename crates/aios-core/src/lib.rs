@@ -9,8 +9,10 @@
 pub mod audit;
 pub mod bus;
 pub mod error;
+pub mod hardware;
 pub mod manifest;
 pub mod policy;
+pub mod preferences;
 
 pub use audit::Audit;
 pub use bus::{Invocation, Receipt, Tool, ToolBus};

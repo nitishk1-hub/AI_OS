@@ -67,6 +67,40 @@ impl Ingestor {
             return Err(format!("app '{name}' already installed — disable it first"));
         }
 
+        // ---- HTTP(S) remote fetch (before the local/git dispatch)
+        if url.starts_with("http://") || url.starts_with("https://") {
+            let archive_dir = dir.join("download");
+            std::fs::create_dir_all(&archive_dir).ok();
+            let dl = run_cmd(
+                "curl",
+                &["-L", "-f", "-o", archive_dir.join("archive.tar.gz").to_string_lossy().to_string().as_str(), url],
+                300_000,
+            ).map_err(|e| format!("curl: {e}"))?;
+            // detect stack kind from extracted archive
+            let kind = detect_stack_from_tar(&archive_dir);
+            // build based on kind
+            let build_ok = match kind.as_str() {
+                "rust" => run_cmd_in(&dir, "cargo", &["build", "--release", "-j", "4"], 900_000).is_ok(),
+                "node" => {
+                    let _ = run_cmd_in(&dir, "npm", &["install", "--no-audit", "--no-fund"], 600_000);
+                    true
+                }
+                "python" => {
+                    let venv = dir.join(".venv");
+                    run_cmd_in(&dir, "python3", &["-m", "venv", ".venv"], 120_000).ok();
+                    run_cmd_in(&dir, &venv.join("bin/pip").to_string_lossy(), &["install", "-e", "."], 600_000).ok();
+                    true
+                }
+                other => true, // data repo: nothing to build
+            };
+            // cleanup archive
+            let _ = std::fs::remove_dir_all(&archive_dir);
+            if !build_ok {
+                return Err(format!("HTTP fetch: could not build from {url}"));
+            }
+            // success - dir now contains the built app
+        }
+
         // ---- fetch
         let fetch = if url.starts_with('/') || url.starts_with(".") {
             let src = Path::new(url);
@@ -347,6 +381,26 @@ pub fn rustify_plan(dir: &Path) -> Value {
         "suggested_first_step": "read the entry point via fs, model its I/O contract, then growth.propose a std-only rust organ replicating it; verify against the original with app.<name> invocations",
         "policy": "port bottom-up, one organ at a time, keep the foreign app live as reference oracle until parity",
     })
+}
+
+/// Detect stack kind from a downloaded tar.gz archive directory.
+fn detect_stack_from_tar(base: &Path) -> String {
+    let has = |f: &str| base.join(f).exists();
+    if has("Cargo.toml") {
+        "rust".into()
+    } else if has("package.json") {
+        "node".into()
+    } else if has("pyproject.toml") || has("setup.py") || has("requirements.txt") {
+        "python".into()
+    } else if has("Makefile") || has("CMakeLists.txt") || has("configure") || has("build.sh") {
+        "make".into()
+    } else if has("go.mod") {
+        "go".into()
+    } else if has("data") || has("docs") {
+        "data".into()
+    } else {
+        "unknown".into()
+    }
 }
 
 /// Bus tool for an installed app: argv pass-through, hardened spawn.

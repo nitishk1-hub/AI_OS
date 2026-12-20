@@ -1,0 +1,52 @@
+Third-Party Attributions
+
+This product includes software from the following third-party developers:
+
+1. llama-cpp-2 (GGUF native inference)
+   - License: MIT / Apache-2.0
+   - Used for: in-process LLM brain (1.5B and 7B model support)
+
+2. serde & serde_json
+   - License: MIT / Apache-2.0
+   - Used for: JSON serialization/deserialization
+
+3. ureq
+   - License: MIT
+   - Used for: HTTP client for GitHub ingest
+
+4. sha2
+   - License: MIT / Apache-2.0
+   - Used for: SHA-256 hashing
+
+5. faster-whisper
+   - License: MIT
+   - Used for: speech-to-text (STT) via isolated venv
+
+6. piper-tts
+   - License: MIT
+   - Used for: text-to-speech (TTS)
+
+7. av (audiovideo)
+   - License: MIT / Apache-2.0
+   - Used for: audio/video processing in voice venv
+
+8. clap (command-line argument parsing, used by hexyl add-on)
+   - License: MIT / Apache-2.0
+   - Used for: growth organ command-line tooling
+
+9. hexyl (file hex dumper, grown as app.hexyl add-on)
+   - License: MIT / Apache-2.0 / Apache-2.0
+   - Used for: capability-sandboxed hexdump tool
+
+10. tesseract (optional OCR, not currently bundled)
+    - Not included in this build
+
+No OAuth tokens or API keys are stored persistently in the codebase.
+All configuration is driven by etc/config.toml, which is user-owned and
+version-controlled per-deployment.
+
+Data minimization policy: AIOS collects only what is required for
+operational functionality — audit journals, memory episodes, and
+ capability grants. No user content is retained beyond the active session
+ unless explicitly saved. Geographic addendums for EU/COPPA compliance
+ are per-deployment configurations, not compiled-in defaults.

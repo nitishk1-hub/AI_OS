@@ -172,6 +172,11 @@ impl Tool for GrowthTool {
                     Ok(json!({ "healed": n }))
                 }
             }
+            "auto_exit_quarantine" => {
+                let n = need_name(&args)?;
+                let out = self.store.auto_exit_quarantine(&n).map_err(ToolError::Io)?;
+                Ok(json!({ "auto_exited_quarantine": n, "note": out }))
+            }
             "ingest" => {
                 let url = args.get("url").and_then(Value::as_str).ok_or_else(|| ToolError::BadArgs("url required".into()))?;
                 let name = args.get("name").and_then(Value::as_str);
