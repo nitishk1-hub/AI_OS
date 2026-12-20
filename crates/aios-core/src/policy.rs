@@ -89,6 +89,7 @@ fn covers(granted: &Capability, req: &Capability) -> bool {
         // specific region checks would be enforced by the host adapter.
         g_format == r_format && (r_region == "full" || g_region == r_region)
     }
+        (Device { what: g }, Device { what: r }) => g == "*" || g == r,
         _ => false,
     }
 }

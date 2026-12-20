@@ -108,6 +108,7 @@ reflect_at_boot = false
 bind = "127.0.0.1:9810"
 ipc_allow_exec = false
 ipc_token = "t0st"
+face_bind = "0.0.0.0:9811"
 '
 
 if [[ "${AI}" == "1" ]]; then
@@ -129,6 +130,19 @@ mount -t proc none /proc
 mount -t sysfs none /sys
 mount -t devtmpfs none /dev 2>/dev/null
 mount -t tmpfs none /tmp
+
+# Networking (QEMU user-net): enables host -> VM face via port-forward.
+ip link set lo up 2>/dev/null
+ip link set eth0 up 2>/dev/null
+echo "--- network ---"
+ip -o link show 2>/dev/null | head -4
+# Static config: QEMU slirp always uses 10.0.2.0/24 (udhcpc needs a script
+# that an initramfs doesn't have, so configure directly — deterministic).
+ip addr flush dev eth0 2>/dev/null
+ip addr add 10.0.2.15/24 dev eth0 2>/dev/null
+ip route add default via 10.0.2.2 dev eth0 2>/dev/null
+echo "nameserver 10.0.2.3" > /etc/resolv.conf
+ip -o addr show eth0 2>/dev/null | head -2
 
 echo ""
 echo "======================================================"
@@ -165,11 +179,20 @@ echo "--- agent turn (tools + brain) ---"
 /aiosd chat "What is in the notes folder? Use a tool." 2>&1 | tail -6
 echo ""
 
+# The face: served for the HOST browser via QEMU port-forward (host:9811).
+/aiosd face &
+FACE_PID=$!
+sleep 2
+echo "--- face self-test (inside VM) ---"
+wget -q -O /tmp/face.html http://127.0.0.1:9811/ && echo "face serving: $(wc -c < /tmp/face.html) bytes" || echo "face self-test FAILED"
+
 echo "======================================================"
 echo "  AIOS AI boot complete. Persistent state on /data."
+echo "  FACE: open http://localhost:9811 in your HOST browser"
 echo "  'poweroff -f' to shut down; state survives reboot."
 echo "======================================================"
 if grep -q aios-ci /proc/cmdline; then
+  sleep 3
   sync
   /sbin/poweroff -f
 fi
@@ -209,10 +232,28 @@ sleep 1
 printf '{"token":"t0st","tool":"sys.info","args":{}}\n' | /bin/busybox nc -w 2 127.0.0.1 9810 && echo "" || echo "(ipc probe failed)"
 kill %1 2>/dev/null
 echo ""
+# networking + face for host browser
+ip link set lo up 2>/dev/null
+ip link set eth0 up 2>/dev/null
+echo "--- network ---"
+ip -o link show 2>/dev/null | head -4
+# Static config: QEMU slirp always uses 10.0.2.0/24 (udhcpc needs a script
+# that an initramfs doesn't have, so configure directly — deterministic).
+ip addr flush dev eth0 2>/dev/null
+ip addr add 10.0.2.15/24 dev eth0 2>/dev/null
+ip route add default via 10.0.2.2 dev eth0 2>/dev/null
+echo "nameserver 10.0.2.3" > /etc/resolv.conf
+ip -o addr show eth0 2>/dev/null | head -2
+/aiosd face &
+sleep 2
+wget -q -O /dev/null http://127.0.0.1:9811/ && echo "face serving on host http://localhost:9811" || echo "face self-test failed"
+echo ""
 echo "======================================================"
 echo "  AIOS boot complete. 'poweroff -f' to shut down."
+echo "  FACE: http://localhost:9811 (host browser)"
 echo "======================================================"
 if grep -q aios-ci /proc/cmdline; then
+  sleep 3
   sync
   /sbin/poweroff -f
 fi
@@ -247,6 +288,9 @@ QEMU_ARGS=(
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then
   QEMU_ARGS+=( -enable-kvm )
 fi
+# user-mode networking with face port-forward: host browser -> http://localhost:9811 -> VM face
+# virtio-net: built into the kernel (=y); e1000 is a module and invisible to initramfs boots
+QEMU_ARGS+=( -netdev "user,id=n0,hostfwd=tcp::9811-:9811" -device "virtio-net-pci,netdev=n0" )
 if [[ "${AI}" == "1" ]]; then
   QEMU_ARGS+=( -drive "file=${DATA_IMG},if=virtio,format=raw,index=0,media=disk" )
   # llama.cpp builds with -march=native; the default qemu64 CPU lacks AVX2/FMA

@@ -18,7 +18,7 @@ use aios_agent::runner::{run_turn, TurnReport};
 use aios_agent::scheduler::{EndpointSpec, InferTool, Scheduler};
 use aios_agent::{run_turn_native, ChatMessage, NativeItem};
 use aios_core::{clip, Audit, Capability, Invocation, Policy, ToolBus};
-use aios_host_linux::{ExecTool, FsTool, SysInfoTool};
+use aios_host_linux::{ExecTool, FsTool, SysInfoTool, WebTool};
 use aios_memory::{Embedder, MemoryTool, Store};
 use aios_services::{grant_for, run_service, Service, ServiceStore, SvcTool};
 use aios_growth::{reflect, AddonCallTool, AppTool, GrowthStore, GrowthTool, Ingestor, runner::HEAL_AFTER};
@@ -45,6 +45,7 @@ struct Config {
     voice: VoiceSec,
     growth: GrowthSec,
     learning: LearnSec,
+    web: WebSec,
     #[serde(default)]
     endpoints: Vec<EndpointCfg>,
     #[serde(default = "default_allow")]
@@ -196,6 +197,21 @@ struct LearnSec {
     reflect_threshold: usize,
 }
 
+/// Automated browsing policy. robots.txt enforcement is hardcoded in the
+/// tool and CANNOT be disabled here (see legal.rs policy).
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+struct WebSec {
+    enabled: bool,
+    allow_private_network: bool,
+}
+
+impl Default for WebSec {
+    fn default() -> Self {
+        WebSec { enabled: true, allow_private_network: true }
+    }
+}
+
 impl Default for GrowthSec {
     fn default() -> Self { GrowthSec { autonomous: true, allow_python: false } }
 }
@@ -214,6 +230,7 @@ impl Default for Config {
             voice: VoiceSec::default(),
             growth: GrowthSec::default(),
             learning: LearnSec::default(),
+            web: WebSec::default(),
             endpoints: Vec::new(),
             exec_allow: default_allow(),
         }
@@ -327,6 +344,8 @@ fn boot() -> Result<Os, String> {
         policy.allow(actor, Capability::SysInfo);
         policy.allow(actor, Capability::Memory { read: true, write: true });
         policy.allow(actor, Capability::Services { read: true, write: true, approve: self_approve });
+        // Automated browsing (robots.txt enforced in-tool; see aios-host-linux/src/web.rs)
+        policy.allow(actor, Capability::Device { what: "web".into() });
     }
     policy.allow("ipc", Capability::Fs { root: jail_s.clone(), read: true, write: false });
     policy.allow("ipc", Capability::SysInfo);
@@ -376,6 +395,9 @@ fn boot() -> Result<Os, String> {
     }
     bus.register(Arc::new(SvcTool::new(Arc::clone(&svc_store))));
     bus.register(Arc::new(InferTool::new(Arc::clone(&sched))));
+    if cfg.web.enabled {
+        bus.register(Arc::new(WebTool::new(cfg.web.allow_private_network)));
+    }
 
     let bus = Arc::new(bus);
 
@@ -1371,6 +1393,21 @@ fn main() {
             let bind = os.cfg.serve.face_bind.clone();
             face::serve(os, bind)
         }
+        "legal" => {
+            println!("{}", aios_core::legal::LEGAL_POLICY);
+            println!("--- repository audit ---");
+            let findings = aios_core::legal::audit(&workspace());
+            for f in &findings {
+                println!("  {f}");
+            }
+            if aios_core::legal::is_distributable(&findings) {
+                println!("\nRESULT: distributable (no violations). Warnings need human review before release.");
+                Ok(())
+            } else {
+                eprintln!("\nRESULT: BLOCKED — violations above must be fixed before distribution.");
+                Err("legal audit failed".into())
+            }
+        }
         "update" => {
             match rest.first().map(String::as_str).unwrap_or("check") {
                 "check" => match update::check() {
@@ -1411,6 +1448,7 @@ fn main() {
                  \x20 aiosd update check            check remote for updates (read-only)\n\
                  \x20 aiosd update apply [--yes]    approved update: pull+build+backup\n\
                  \x20 aiosd face                    Jarvis-style visual face (http UI + live events)\n\
+                 \x20 aiosd legal                   show hardcoded legal policy + audit repo\n\
                  \n\
                  (got: {other})"
             );

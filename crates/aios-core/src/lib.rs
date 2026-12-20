@@ -10,6 +10,7 @@ pub mod audit;
 pub mod bus;
 pub mod error;
 pub mod hardware;
+pub mod legal;
 pub mod manifest;
 pub mod policy;
 pub mod preferences;

@@ -38,6 +38,13 @@ enabled = true
 bind = "127.0.0.1:9810"
 ipc_allow_exec = false
 ipc_token = "t0st"
+face_bind = "127.0.0.1:9811"
+
+[web]
+enabled = true
+# robots.txt enforcement is hardcoded and cannot be disabled (see `aiosd legal`).
+# allow_private_network: permit browsing localhost/LAN devices (routers, NAS, dev servers)
+allow_private_network = true
 
 [services]
 allow_self_approve = false

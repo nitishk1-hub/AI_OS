@@ -239,10 +239,12 @@ const UI_HTML: &str = r#"<!DOCTYPE html>
 <body>
 <canvas id="face"></canvas>
 <div id="status">initializing</div>
-<div id="badge">face mode · apps appear only when needed</div>
+<div id="badge">voice-first · keyboard fallback · apps appear only when needed</div>
 <div id="answer"></div>
 <div id="inputbar">
-  <input id="prompt" placeholder="Talk to AIOS…" autocomplete="off">
+  <input id="prompt" placeholder="Speak or type to AIOS…" autocomplete="off">
+  <button id="mic" title="voice input" onclick="toggleMic()">🎙</button>
+  <button id="tts" title="voice output" onclick="toggleTts()">🔊</button>
   <button onclick="send()">Send</button>
 </div>
 <div id="panel">
@@ -374,10 +376,44 @@ const es = new EventSource('/events');
 es.onmessage = (ev)=>{
   const m = JSON.parse(ev.data);
   if(m.type==='state') setState(m.state, m.detail);
-  else if(m.type==='answer') typewrite(m.text);
+  else if(m.type==='answer'){ typewrite(m.text); speak(m.text); }
   else if(m.type==='app.ui') openPanel(m.app||'app', m.payload ?? m);
 };
 es.onerror = ()=>{ statusEl.textContent='reconnecting…'; };
+
+// ---------------------------------------------------------------- voice-first I/O
+// Voice is the primary channel (the OS's input exception); keyboard/mouse
+// are the rare fallback. Browser-native Web Speech API — nothing leaves
+// the machine unless the browser's own speech service is used.
+let ttsOn = true;
+function toggleTts(){
+  ttsOn = !ttsOn;
+  document.getElementById('tts').style.opacity = ttsOn ? 1 : 0.35;
+  if(!ttsOn) speechSynthesis.cancel();
+}
+function speak(text){
+  if(!ttsOn || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(String(text).slice(0,600));
+  u.rate = 1.02; u.pitch = 1.0;
+  speechSynthesis.speak(u);
+}
+let recog=null, micOn=false;
+function toggleMic(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR){ setState('alert','voice input not supported in this browser'); return; }
+  if(micOn){ micOn=false; if(recog) recog.stop(); return; }
+  recog = new SR();
+  recog.lang = navigator.language || 'en-US';
+  recog.interimResults = false; recog.maxAlternatives = 1;
+  recog.onresult = (e)=>{ const t=e.results[0][0].transcript; input.value=t; send(); };
+  recog.onend = ()=>{ micOn=false; document.getElementById('mic').style.opacity=1; };
+  recog.onerror = ()=>{ micOn=false; document.getElementById('mic').style.opacity=1; };
+  micOn=true;
+  document.getElementById('mic').style.opacity=0.5;
+  setState('idle','listening…');
+  recog.start();
+}
+document.getElementById('tts').style.opacity = 1;
 
 // ---------------------------------------------------------------- input
 const input=document.getElementById('prompt');
@@ -390,8 +426,10 @@ async function send(){
     const r = await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({prompt})});
     const j = await r.json();
+    // The SSE answer event normally drives display+speech; only fall back
+    // here when the stream is down (avoids double-speech otherwise).
     if(!j.ok){ setState('alert', j.error||'failed'); }
-    else { typewrite(j.answer); }
+    else if(es.readyState !== 1){ typewrite(j.answer); speak(j.answer); }
   }catch(e){ setState('alert', String(e)); }
 }
 input.addEventListener('keydown', e=>{ if(e.key==='Enter') send(); });
