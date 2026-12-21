@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# build-android-termux.sh — build AIOS (aiosd) directly ON an Android phone.
+# build-android-termux.sh — build AivonOS (aivond) directly ON an Android phone.
 #
-# Run this inside Termux on the device. No root needed (AIOS runs as a
+# Run this inside Termux on the device. No root needed (AivonOS runs as a
 # normal app process; tier-2 capabilities). This is the supported Android
-# path today; the APK/foreground-service tier (aios-host-android contract
+# path today; the APK/foreground-service tier (aivon-host-android contract
 # + Kotlin supervisor) is the designed future milestone.
 #
 # One-time setup on the phone (Termux from F-Droid, NOT Play Store):
@@ -11,10 +11,10 @@
 #   pkg install rust cmake clang make python git
 #   pip install numpy   (only if you enable voice via faster-whisper later)
 #
-# Then, from the AIOS repo on the phone:
+# Then, from the AivonOS repo on the phone:
 #   ./tools/build-android-termux.sh
 #
-# Output: $PREFIX/bin/aiosd  (run `aiosd face`, `aiosd chat "..."`, etc.)
+# Output: $PREFIX/bin/aivond  (run `aivond face`, `aivond chat "..."`, etc.)
 set -euo pipefail
 
 if [ -z "${PREFIX:-}" ] || [ ! -d "${PREFIX}" ]; then
@@ -36,18 +36,18 @@ cd "$ROOT"
 
 # llama.cpp builds best with clang on Termux; keep defaults but cap jobs on phones.
 JOBS="$(getprop ro.cpu.num 2>/dev/null || nproc)"
-CARGO_BUILD_JOBS="$JOBS" cargo build --release -p aiosd
+CARGO_BUILD_JOBS="$JOBS" cargo build --release -p aivond
 
 mkdir -p "$PREFIX/bin"
-cp target/release/aiosd "$PREFIX/bin/aiosd"
+cp target/release/aivond "$PREFIX/bin/aivond"
 
 cat <<'DONE'
 
 ==========================================================
- AIOS installed on this Android device.
-   aiosd chat "hello"        # agent turn (add a model first)
-   aiosd face                # visual face -> open in browser
-   aiosd legal               # license/compliance audit
+ AivonOS installed on this Android device.
+   aivond chat "hello"        # agent turn (add a model first)
+   aivond face                # visual face -> open in browser
+   aivond legal               # license/compliance audit
 
  Model: download a GGUF (e.g. Qwen2.5-1.5B-Instruct q4_k_m,
  Apache-2.0) into var/models/ and set [brain].model_path in

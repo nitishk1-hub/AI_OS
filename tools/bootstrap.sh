@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Bootstrap the AIOS runtime pieces (all live under gitignored var/):
+# Bootstrap the AivonOS runtime pieces (all live under gitignored var/):
 #   - native brain GGUF (Qwen2.5-1.5B/7B Instruct Q4_K_M, CPU-friendly)
 #   - voice venv (faster-whisper STT + piper TTS)
-#   - two piper voices — the USER chooses which one speaks (aiosd voice girl|guy)
+#   - two piper voices — the USER chooses which one speaks (aivond voice girl|guy)
 #   - optional: Android host adapter Rust build, Pi host utils
 # Idempotent: safe to re-run; skips what already exists.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-echo "== aios bootstrap =="
+echo "== aivon bootstrap =="
 
 # 1. build the OS
 cargo build --release -q
 
 # 2. config + dirs
-./target/release/aiosd init
+./target/release/aivond init
 
 # 3. native brain weights
 MODEL_DIR="var/models"
@@ -82,7 +82,7 @@ done
 
 # 6. optional: Android host adapter Rust build
 if [ "${ANDROID_TARGET:-}" = "1" ]; then
-    echo "-- building aios-host-android for aarch64-linux-android"
+    echo "-- building aivon-host-android for aarch64-linux-android"
     cargo build --release -q --target aarch64-linux-android 2>&1 | tail -5
     echo "-- if successful, copy rlib to Android project"
 fi
@@ -112,13 +112,13 @@ EOF
 
 echo
 echo "== done =="
-echo "try:   ./target/release/aiosd demo"
-echo "       ./target/release/aiosd chat \"<intent>\""
-echo "       ./target/release/aiosd voice girl   # or: voice guy (your choice)"
-echo "       ./target/release/aiosd jarvis text"
-echo "       ./target/release/aiosd call growth '{\"op\":\"ingest\",\"url\":\"https://github.com/you/anything\"}'"
+echo "try:   ./target/release/aivond demo"
+echo "       ./target/release/aivond chat \"<intent>\""
+echo "       ./target/release/aivond voice girl   # or: voice guy (your choice)"
+echo "       ./target/release/aivond jarvis text"
+echo "       ./target/release/aivond call growth '{\"op\":\"ingest\",\"url\":\"https://github.com/you/anything\"}'"
 echo ""
 echo "Environment vars for customization:"
 echo "  BRAIN_SIZE=7B    download 7B model shards (default: 1.5B)"
-echo "  ANDROID_TARGET=1 build aios-host-android for aarch64-linux-android"
+echo "  ANDROID_TARGET=1 build aivon-host-android for aarch64-linux-android"
 echo "  PI_TARGET=1      apply Raspberry Pi optimizations"

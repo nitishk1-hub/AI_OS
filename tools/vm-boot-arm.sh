@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# vm-boot-arm.sh — build and boot the AIOS standalone ARM64 initramfs in QEMU.
+# vm-boot-arm.sh — build and boot the AivonOS standalone ARM64 initramfs in QEMU.
 #
-# This is the Raspberry Pi / ARM-server path: aiosd as PID 1 on an aarch64
+# This is the Raspberry Pi / ARM-server path: aivond as PID 1 on an aarch64
 # kernel, no host OS underneath. Verifiable here under qemu-system-aarch64
 # (TCG), and the same initramfs layout works on real Pi hardware with the
 # Pi's own kernel (see dist/INSTALL.md).
@@ -18,7 +18,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="${ROOT}/var/vm"
-INITRD="${BUILD}/aios-initrd-arm64.cpio.gz"
+INITRD="${BUILD}/aivon-initrd-arm64.cpio.gz"
 KERNEL_ARM="${KERNEL_ARM64:-${BUILD}/vmlinuz-arm64}"
 BUSYBOX_ARM="${BUILD}/busybox-aarch64"
 VM_RAM="${VM_RAM:-4096}"
@@ -56,27 +56,27 @@ if [[ ! -f "${BUSYBOX_ARM}" ]]; then
 fi
 
 # ---- binary ----
-if [[ ! -f "${ROOT}/target/aarch64-unknown-linux-gnu/release/aiosd" ]]; then
-  echo "cross-building aiosd for aarch64..." >&2
+if [[ ! -f "${ROOT}/target/aarch64-unknown-linux-gnu/release/aivond" ]]; then
+  echo "cross-building aivond for aarch64..." >&2
   (
     cd "${ROOT}"
     export PATH="$HOME/.cargo/bin:$PATH"
     export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
     export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
-    cargo build --release -p aiosd --target aarch64-unknown-linux-gnu
+    cargo build --release -p aivond --target aarch64-unknown-linux-gnu
   )
 fi
 
 # ---- initramfs ----
 mkdir -p "${BUILD}/rootfs-arm"
 cd "${BUILD}/rootfs-arm"
-rm -rf bin etc lib usr sbin var notes proc sys dev tmp init aiosd
+rm -rf bin etc lib usr sbin var notes proc sys dev tmp init aivond
 mkdir -p bin etc lib usr/lib sbin var/services var/memory var/growth var/apps notes proc sys dev tmp
 
-cp "${ROOT}/target/aarch64-unknown-linux-gnu/release/aiosd" aiosd
+cp "${ROOT}/target/aarch64-unknown-linux-gnu/release/aivond" aivond
 cp "${BUSYBOX_ARM}" bin/busybox
 chmod +x bin/busybox
-# aarch64 shared libs for aiosd (cross runtime)
+# aarch64 shared libs for aivond (cross runtime)
 for lib in /usr/aarch64-linux-gnu/lib/libc.so.6 /usr/aarch64-linux-gnu/lib/libm.so.6 \
            /usr/aarch64-linux-gnu/lib/libgcc_s.so.1 /usr/aarch64-linux-gnu/lib/libgomp.so.1 \
            /usr/aarch64-linux-gnu/lib/libstdc++.so.6 /usr/aarch64-linux-gnu/lib/libpthread.so.0; do
@@ -138,20 +138,20 @@ mount -t devtmpfs none /dev 2>/dev/null
 mount -t tmpfs none /tmp
 echo ""
 echo "======================================================"
-echo "  AIOS standalone boot (ARM64) — aiosd is PID 1"
+echo "  AivonOS standalone boot (ARM64) — aivond is PID 1"
 echo "======================================================"
 echo ""
 cd /
-echo "--- OS self-check (aiosd demo) ---"
-/aiosd demo 2>&1 | tail -25
+echo "--- OS self-check (aivond demo) ---"
+/aivond demo 2>&1 | tail -25
 echo ""
 echo "--- services ---"
-/aiosd services list 2>/dev/null
+/aivond services list 2>/dev/null
 echo ""
 echo "======================================================"
-echo "  AIOS ARM64 boot complete. 'poweroff -f' to shut down."
+echo "  AivonOS ARM64 boot complete. 'poweroff -f' to shut down."
 echo "======================================================"
-if grep -q aios-ci /proc/cmdline; then
+if grep -q aivon-ci /proc/cmdline; then
   sync
   /sbin/poweroff -f
 fi
@@ -170,7 +170,7 @@ if [[ ! -r "${KERNEL_ARM}" ]]; then
 fi
 
 APPEND="console=ttyAMA0 panic=-1 quiet"
-[[ "$CI" == "1" ]] && APPEND="${APPEND} aios-ci"
+[[ "$CI" == "1" ]] && APPEND="${APPEND} aivon-ci"
 
 # TCG emulation (no KVM for aarch64 on x86 hosts) — slower but faithful.
 exec qemu-system-aarch64 \

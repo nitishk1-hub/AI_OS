@@ -1,0 +1,11 @@
+[package]
+name = "aivon-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Platform-independent AivonOS kernel logic: tool bus, capability policy, audit. Must NOT depend on Linux APIs."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

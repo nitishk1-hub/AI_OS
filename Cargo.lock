@@ -18,10 +18,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "aios-agent"
+name = "aivon-agent"
 version = "0.1.0"
 dependencies = [
- "aios-core",
+ "aivon-core",
  "serde",
  "serde_json",
  "thiserror",
@@ -29,10 +29,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "aios-brain"
+name = "aivon-brain"
 version = "0.1.0"
 dependencies = [
- "aios-core",
+ "aivon-core",
  "libc",
  "llama-cpp-2",
  "llama-cpp-sys-2",
@@ -42,7 +42,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "aios-core"
+name = "aivon-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -51,31 +51,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "aios-growth"
+name = "aivon-growth"
 version = "0.1.0"
 dependencies = [
- "aios-core",
- "aios-memory",
- "aios-services",
+ "aivon-core",
+ "aivon-memory",
+ "aivon-services",
  "libc",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "aios-host-android"
+name = "aivon-host-android"
 version = "0.1.0"
 dependencies = [
- "aios-core",
+ "aivon-core",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "aios-host-linux"
+name = "aivon-host-linux"
 version = "0.1.0"
 dependencies = [
- "aios-core",
+ "aivon-core",
  "flate2",
  "libc",
  "serde",
@@ -85,37 +85,37 @@ dependencies = [
 ]
 
 [[package]]
-name = "aios-memory"
+name = "aivon-memory"
 version = "0.1.0"
 dependencies = [
- "aios-core",
+ "aivon-core",
  "serde",
  "serde_json",
  "ureq",
 ]
 
 [[package]]
-name = "aios-services"
+name = "aivon-services"
 version = "0.1.0"
 dependencies = [
- "aios-core",
+ "aivon-core",
  "serde",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "aiosd"
+name = "aivond"
 version = "0.1.0"
 dependencies = [
- "aios-agent",
- "aios-brain",
- "aios-core",
- "aios-growth",
- "aios-host-android",
- "aios-host-linux",
- "aios-memory",
- "aios-services",
+ "aivon-agent",
+ "aivon-brain",
+ "aivon-core",
+ "aivon-growth",
+ "aivon-host-android",
+ "aivon-host-linux",
+ "aivon-memory",
+ "aivon-services",
  "libc",
  "serde",
  "serde_json",

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vm-boot.sh — build and boot the AIOS standalone initramfs in QEMU.
+# vm-boot.sh — build and boot the AivonOS standalone initramfs in QEMU.
 #
 # Modes:
 #   ./tools/vm-boot.sh              minimal boot: OS layers only (no model)
@@ -12,15 +12,15 @@
 #   VM_CPUS  (default: 4 / 8 for --ai)
 #   KERNEL   (default: /boot/vmlinuz-$(uname -r); sudo cp if not readable)
 #
-# The --ai data disk (var/vm/aios-data.img, 6G sparse) carries:
+# The --ai data disk (var/vm/aivon-data.img, 6G sparse) carries:
 #   /data/models/*.gguf        the 7B split model
-#   /data/aios/var/            persistent OS state (memory, services, growth, audit)
+#   /data/aivon/var/            persistent OS state (memory, services, growth, audit)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="${ROOT}/var/vm"
-INITRD="${BUILD}/aios-initrd.cpio.gz"
-DATA_IMG="${BUILD}/aios-data.img"
+INITRD="${BUILD}/aivon-initrd.cpio.gz"
+DATA_IMG="${BUILD}/aivon-data.img"
 MODEL_DIR="${ROOT}/var/models"
 
 AI=0
@@ -43,33 +43,33 @@ else
   VM_CPUS="${VM_CPUS:-4}"
 fi
 
-if [[ ! -x "${ROOT}/target/release/aiosd" ]]; then
-  echo "building aiosd (release)..." >&2
-  cargo build --release -p aiosd --manifest-path "${ROOT}/Cargo.toml"
+if [[ ! -x "${ROOT}/target/release/aivond" ]]; then
+  echo "building aivond (release)..." >&2
+  cargo build --release -p aivond --manifest-path "${ROOT}/Cargo.toml"
 fi
 
 # ---------------------------------------------------------------- data disk
 if [[ "${AI}" == "1" && ! -f "${DATA_IMG}" ]]; then
-  echo "building AIOS data disk (one-time; copies the 7B model)..." >&2
+  echo "building AivonOS data disk (one-time; copies the 7B model)..." >&2
   STAGE="${BUILD}/stage"
-  mkdir -p "${STAGE}/models" "${STAGE}/aios/var/services" "${STAGE}/aios/var/memory" \
-           "${STAGE}/aios/var/growth" "${STAGE}/aios/var/apps"
+  mkdir -p "${STAGE}/models" "${STAGE}/aivon/var/services" "${STAGE}/aivon/var/memory" \
+           "${STAGE}/aivon/var/growth" "${STAGE}/aivon/var/apps"
   ln -f "${MODEL_DIR}"/qwen2.5-7b-instruct-q4_k_m-0000*.gguf "${STAGE}/models/" 2>/dev/null || \
     cp "${MODEL_DIR}"/qwen2.5-7b-instruct-q4_k_m-0000*.gguf "${STAGE}/models/"
   truncate -s 6G "${DATA_IMG}"
-  mke2fs -q -d "${STAGE}" -L aiosdata -m 0 "${DATA_IMG}"
+  mke2fs -q -d "${STAGE}" -L aivondata -m 0 "${DATA_IMG}"
   echo "data disk: ${DATA_IMG}"
 fi
 
 # ---------------------------------------------------------------- initramfs
 mkdir -p "${BUILD}/rootfs"
 cd "${BUILD}/rootfs"
-rm -rf bin etc lib lib64 sbin var notes proc sys dev tmp init aiosd
+rm -rf bin etc lib lib64 sbin var notes proc sys dev tmp init aivond
 mkdir -p bin etc lib/x86_64-linux-gnu lib64 sbin var/services var/memory var/growth var/apps notes proc sys dev tmp
 
-cp "${ROOT}/target/release/aiosd" aiosd
+cp "${ROOT}/target/release/aivond" aivond
 cp /usr/bin/busybox bin/busybox
-for lib in $(ldd "${ROOT}/target/release/aiosd" | grep -oE '/[^ ]+\.so[^ ]*'); do
+for lib in $(ldd "${ROOT}/target/release/aivond" | grep -oE '/[^ ]+\.so[^ ]*'); do
   cp "$lib" lib/x86_64-linux-gnu/
 done
 cp /lib64/ld-linux-x86-64.so.2 lib64/ 2>/dev/null || cp /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 lib64/
@@ -146,7 +146,7 @@ ip -o addr show eth0 2>/dev/null | head -2
 
 echo ""
 echo "======================================================"
-echo "  AIOS standalone boot (AI) — aiosd is PID 1"
+echo "  AivonOS standalone boot (AI) — aivond is PID 1"
 echo "======================================================"
 echo ""
 cd /
@@ -157,41 +157,41 @@ mount -t ext4 /dev/vda /data || echo "WARN: data disk mount failed"
 ls /data/models/ 2>/dev/null
 
 # Persistent var/: first boot seeds it on the disk, later boots reuse it.
-if [ ! -d /data/aios/var ]; then
-  mkdir -p /data/aios/var/services /data/aios/var/memory /data/aios/var/growth /data/aios/var/apps
+if [ ! -d /data/aivon/var ]; then
+  mkdir -p /data/aivon/var/services /data/aivon/var/memory /data/aivon/var/growth /data/aivon/var/apps
 fi
 rm -rf /var
-ln -s /data/aios/var /var
+ln -s /data/aivon/var /var
 
 echo "--- brain status ---"
-/aiosd brain status
+/aivond brain status
 echo ""
 
-echo "--- OS self-check (aiosd demo) ---"
-/aiosd demo 2>&1 | tail -20
+echo "--- OS self-check (aivond demo) ---"
+/aivond demo 2>&1 | tail -20
 echo ""
 
-echo "--- AIOS thinks (brain ask) ---"
-/aiosd brain ask "Reply with exactly: ai-brain-online"
+echo "--- AivonOS thinks (brain ask) ---"
+/aivond brain ask "Reply with exactly: ai-brain-online"
 echo ""
 
 echo "--- agent turn (tools + brain) ---"
-/aiosd chat "What is in the notes folder? Use a tool." 2>&1 | tail -6
+/aivond chat "What is in the notes folder? Use a tool." 2>&1 | tail -6
 echo ""
 
 # The face: served for the HOST browser via QEMU port-forward (host:9811).
-/aiosd face &
+/aivond face &
 FACE_PID=$!
 sleep 2
 echo "--- face self-test (inside VM) ---"
 wget -q -O /tmp/face.html http://127.0.0.1:9811/ && echo "face serving: $(wc -c < /tmp/face.html) bytes" || echo "face self-test FAILED"
 
 echo "======================================================"
-echo "  AIOS AI boot complete. Persistent state on /data."
+echo "  AivonOS AI boot complete. Persistent state on /data."
 echo "  FACE: open http://localhost:9811 in your HOST browser"
 echo "  'poweroff -f' to shut down; state survives reboot."
 echo "======================================================"
-if grep -q aios-ci /proc/cmdline; then
+if grep -q aivon-ci /proc/cmdline; then
   sleep 3
   sync
   /sbin/poweroff -f
@@ -216,18 +216,18 @@ mount -t devtmpfs none /dev 2>/dev/null
 mount -t tmpfs none /tmp
 echo ""
 echo "======================================================"
-echo "  AIOS standalone boot — initramfs, aiosd is PID 1"
+echo "  AivonOS standalone boot — initramfs, aivond is PID 1"
 echo "======================================================"
 echo ""
 cd /
-echo "--- OS self-check (aiosd demo) ---"
-/aiosd demo
+echo "--- OS self-check (aivond demo) ---"
+/aivond demo
 echo ""
 echo "--- services ---"
-/aiosd services list 2>/dev/null
+/aivond services list 2>/dev/null
 echo ""
 echo "--- IPC listener ---"
-/aiosd serve &
+/aivond serve &
 sleep 1
 printf '{"token":"t0st","tool":"sys.info","args":{}}\n' | /bin/busybox nc -w 2 127.0.0.1 9810 && echo "" || echo "(ipc probe failed)"
 kill %1 2>/dev/null
@@ -244,15 +244,15 @@ ip addr add 10.0.2.15/24 dev eth0 2>/dev/null
 ip route add default via 10.0.2.2 dev eth0 2>/dev/null
 echo "nameserver 10.0.2.3" > /etc/resolv.conf
 ip -o addr show eth0 2>/dev/null | head -2
-/aiosd face &
+/aivond face &
 sleep 2
 wget -q -O /dev/null http://127.0.0.1:9811/ && echo "face serving on host http://localhost:9811" || echo "face self-test failed"
 echo ""
 echo "======================================================"
-echo "  AIOS boot complete. 'poweroff -f' to shut down."
+echo "  AivonOS boot complete. 'poweroff -f' to shut down."
 echo "  FACE: http://localhost:9811 (host browser)"
 echo "======================================================"
-if grep -q aios-ci /proc/cmdline; then
+if grep -q aivon-ci /proc/cmdline; then
   sleep 3
   sync
   /sbin/poweroff -f
@@ -276,7 +276,7 @@ if [[ ! -r "${KERNEL_USE}" ]]; then
 fi
 
 APPEND="console=ttyS0 panic=-1 quiet"
-[[ "${CI}" == "1" ]] && APPEND="${APPEND} aios-ci"
+[[ "${CI}" == "1" ]] && APPEND="${APPEND} aivon-ci"
 QEMU_ARGS=(
   -kernel "${KERNEL_USE}"
   -initrd "${INITRD}"

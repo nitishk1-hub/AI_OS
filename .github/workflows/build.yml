@@ -19,17 +19,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: build
-        run: cargo build --release -p aiosd
+        run: cargo build --release -p aivond
       - name: tests
         run: cargo test --workspace
       - name: legal audit (must be distributable)
-        run: ./target/release/aiosd legal
+        run: ./target/release/aivond legal
       - name: smoke test
         run: |
           mkdir -p var/services var/memory var/growth var/apps notes
-          ./target/release/aiosd demo > /dev/null 2>&1 || true
-          ./target/release/aiosd tools > /dev/null
-          ./target/release/aiosd legal > /dev/null
+          ./target/release/aivond demo > /dev/null 2>&1 || true
+          ./target/release/aivond tools > /dev/null
+          ./target/release/aivond legal > /dev/null
 
   linux-x86_64:
     name: build linux-x86_64
@@ -38,12 +38,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p aiosd
-      - run: cp target/release/aiosd aiosd-linux-x86_64
+      - run: cargo build --release -p aivond
+      - run: cp target/release/aivond aivond-linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
-          name: aiosd-linux-x86_64
-          path: aiosd-linux-x86_64
+          name: aivond-linux-x86_64
+          path: aivond-linux-x86_64
 
   linux-aarch64:
     name: build linux-aarch64 (cross)
@@ -59,16 +59,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
       - name: cross build
-        run: cargo build --release -p aiosd --target aarch64-unknown-linux-gnu
+        run: cargo build --release -p aivond --target aarch64-unknown-linux-gnu
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
           CXX_aarch64_unknown_linux_gnu: aarch64-linux-gnu-g++
-      - run: cp target/aarch64-unknown-linux-gnu/release/aiosd aiosd-linux-aarch64
+      - run: cp target/aarch64-unknown-linux-gnu/release/aivond aivond-linux-aarch64
       - uses: actions/upload-artifact@v4
         with:
-          name: aiosd-linux-aarch64
-          path: aiosd-linux-aarch64
+          name: aivond-linux-aarch64
+          path: aivond-linux-aarch64
 
   boot-images:
     name: VM boot images (x86_64 + arm64)
@@ -92,12 +92,12 @@ jobs:
           CXX_aarch64_unknown_linux_gnu: aarch64-linux-gnu-g++
       - uses: actions/upload-artifact@v4
         with:
-          name: aios-initrd-x86_64
-          path: var/vm/aios-initrd.cpio.gz
+          name: aivon-initrd-x86_64
+          path: var/vm/aivon-initrd.cpio.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: aios-initrd-arm64
-          path: var/vm/aios-initrd-arm64.cpio.gz
+          name: aivon-initrd-arm64
+          path: var/vm/aivon-initrd-arm64.cpio.gz
 
   release:
     name: publish release (on tag)
@@ -109,14 +109,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: aiosd-*
+          pattern: aivond-*
           merge-multiple: true
       - name: checksums
-        run: sha256sum aiosd-* > SHA256SUMS
+        run: sha256sum aivond-* > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            aiosd-linux-x86_64
-            aiosd-linux-aarch64
+            aivond-linux-x86_64
+            aivond-linux-aarch64
             SHA256SUMS
           generate_release_notes: true

@@ -1,4 +1,4 @@
-# AIOS Model Card
+# AivonOS Model Card
 
 ## Model Information
 

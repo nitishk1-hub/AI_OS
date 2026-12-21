@@ -39,9 +39,9 @@ temperature = 0.3
 # kind = "remote"
 # priority = 20
 #
-# API keys: NEVER in this file. Export AIOS_API_KEY in the environment
+# API keys: NEVER in this file. Export AIVON_API_KEY in the environment
 # (e.g. a systemd Environment= line or your shell profile).
-# Check status anytime: aiosd endpoints
+# Check status anytime: aivond endpoints
 
 [growth]
 allow_python = false
@@ -66,7 +66,7 @@ face_bind = "127.0.0.1:9811"
 
 [web]
 enabled = true
-# robots.txt enforcement is hardcoded and cannot be disabled (see `aiosd legal`).
+# robots.txt enforcement is hardcoded and cannot be disabled (see `aivond legal`).
 # allow_private_network: permit browsing localhost/LAN devices (routers, NAS, dev servers)
 allow_private_network = true
 

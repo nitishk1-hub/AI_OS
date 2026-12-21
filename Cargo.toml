@@ -1,15 +1,15 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/aios-core",
-    "crates/aios-host-linux",
-    "crates/aios-host-android",
-    "crates/aios-agent",
-    "crates/aios-memory",
-    "crates/aios-services",
-    "crates/aios-brain",
-    "crates/aios-growth",
-    "crates/aiosd",
+    "crates/aivon-core",
+    "crates/aivon-host-linux",
+    "crates/aivon-host-android",
+    "crates/aivon-agent",
+    "crates/aivon-memory",
+    "crates/aivon-services",
+    "crates/aivon-brain",
+    "crates/aivon-growth",
+    "crates/aivond",
 ]
 
 [workspace.package]
@@ -18,14 +18,14 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-aios-core = { path = "crates/aios-core" }
-aios-host-linux = { path = "crates/aios-host-linux" }
-aios-host-android = { path = "crates/aios-host-android" }
-aios-agent = { path = "crates/aios-agent" }
-aios-memory = { path = "crates/aios-memory" }
-aios-services = { path = "crates/aios-services" }
-aios-brain = { path = "crates/aios-brain" }
-aios-growth = { path = "crates/aios-growth" }
+aivon-core = { path = "crates/aivon-core" }
+aivon-host-linux = { path = "crates/aivon-host-linux" }
+aivon-host-android = { path = "crates/aivon-host-android" }
+aivon-agent = { path = "crates/aivon-agent" }
+aivon-memory = { path = "crates/aivon-memory" }
+aivon-services = { path = "crates/aivon-services" }
+aivon-brain = { path = "crates/aivon-brain" }
+aivon-growth = { path = "crates/aivon-growth" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

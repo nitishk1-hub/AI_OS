@@ -45,7 +45,7 @@ No OAuth tokens or API keys are stored persistently in the codebase.
 All configuration is driven by etc/config.toml, which is user-owned and
 version-controlled per-deployment.
 
-Data minimization policy: AIOS collects only what is required for
+Data minimization policy: AivonOS collects only what is required for
 operational functionality — audit journals, memory episodes, and
  capability grants. No user content is retained beyond the active session
  unless explicitly saved. Geographic addendums for EU/COPPA compliance

@@ -1,0 +1,15 @@
+[package]
+name = "aivon-brain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native in-process inference: the OS thinks inside its own binary — no server, no Python, no Ollama."
+
+[dependencies]
+aivon-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+llama-cpp-2 = "0.1"
+llama-cpp-sys-2 = "0.1"
+libc.workspace = true

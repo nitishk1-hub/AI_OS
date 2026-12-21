@@ -1,0 +1,24 @@
+[package]
+name = "aivond"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AivonOS supervisor daemon: init-style process that hosts the tool bus and the agent loop."
+
+[[bin]]
+name = "aivond"
+path = "src/main.rs"
+
+[dependencies]
+aivon-core.workspace = true
+aivon-host-linux.workspace = true
+aivon-host-android.workspace = true
+aivon-agent.workspace = true
+aivon-memory.workspace = true
+aivon-services.workspace = true
+aivon-brain.workspace = true
+aivon-growth.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+libc.workspace = true

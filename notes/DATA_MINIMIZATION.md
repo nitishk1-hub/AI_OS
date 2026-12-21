@@ -1,14 +1,14 @@
-# Data Minimization Policy - AIOS
+# Data Minimization Policy - AivonOS
 
 ## Purpose
-This document describes the data minimization practices implemented in AIOS,
+This document describes the data minimization practices implemented in AivonOS,
 ensuring that only the data strictly necessary for operation is collected,
 stored, or transmitted.
 
 ## Core Principles
 
 ### 1. Collection Limitation
-- AIOS collects only data essential for system operation, error debugging,
+- AivonOS collects only data essential for system operation, error debugging,
   and user-requested features.
 - No arbitrary monitoring or keylogging is performed.
 - Audio input is captured only during explicit user-initiated sessions or
@@ -30,7 +30,7 @@ stored, or transmitted.
 - Data is never used for advertising, profiling, or third-party sharing.
 
 ### 4. User Control
-- User can purge audit journals via `aiosd audit` or manual file removal.
+- User can purge audit journals via `aivond audit` or manual file removal.
 - Memory episodes can be cleared via the memory tool.
 - Growth add-ons can be quarantined or disabled at any time.
 - Voice recordings are captured only for the duration of `record_secs` (configurable).
@@ -51,7 +51,7 @@ stored, or transmitted.
 - What: JSONL entries for each tool call, with actor, tool, args, ok/result
 - Why: Debugging, security monitoring, growth self-healing retention
 - Retention: Configurable; cursor tracked in var/.cache/reflect.cursor
-- User action: `aiosd audit [n]` to view; manual deletion allowed
+- User action: `aivond audit [n]` to view; manual deletion allowed
 
 ### Memory Episodes (var/memory/episodes.jsonl)
 - What: Remembered facts ("kind", "text") with episodic storage
@@ -63,13 +63,13 @@ stored, or transmitted.
 - What: Pending/live/quarantined add-on binaries, state files (fails count)
 - Why: Self-healing, runtime reconfiguration
 - Retention: History kept in var/growth/history/; quarantine in var/growth/quarantine/
-- User action: `aiosd growth status`, `aiosd growth quarantine <name>`, `aiosd growth rollback <name>`
+- User action: `aivond growth status`, `aivond growth quarantine <name>`, `aivond growth rollback <name>`
 
 ### Voice Audio
 - What: Temporary wav file (var/.cache/utterance.wav) recorded for `record_secs`
 - Why: Speech-to-text transcription
 - Retention: Temporary; overwritten on each capture cycle
-- User action: `aiosd voice girl|guy` to change persona; `aiosd voice status` to view config
+- User action: `aivond voice girl|guy` to change persona; `aivond voice status` to view config
 
 ## Compliance Checklist
 

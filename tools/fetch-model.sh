@@ -9,7 +9,7 @@
 #   ./tools/fetch-model.sh 0.5b          # <2 GiB machines (if available)
 #
 # Legal: only Apache-2.0/MIT-licensed weights may be bundled or recommended
-# (see `aiosd legal`). Qwen2.5 series is Apache-2.0.
+# (see `aivond legal`). Qwen2.5 series is Apache-2.0.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,5 +53,5 @@ else
 fi
 
 echo ""
-echo "Verify: aiosd brain status && aiosd brain ask \"say ok\""
+echo "Verify: aivond brain status && aivond brain ask \"say ok\""
 echo "Licenses: Qwen2.5 = Apache-2.0 (attribution in THIRD-PARTY-attributions.txt)"

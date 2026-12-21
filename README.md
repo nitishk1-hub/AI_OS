@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🤖 AIOS
+# 🤖 AivonOS
 
 ### An agent-first operating system — the AI *is* the OS
 
@@ -8,20 +8,20 @@
 shows a living face, installs its own software, and updates itself —
 with you approving.**
 
-[![build](https://github.com/nitishk1-hub/AI_OS/actions/workflows/build.yml/badge.svg)](https://github.com/nitishk1-hub/AI_OS/actions/workflows/build.yml)
+[![build](https://github.com/nitishk1-hub/AivonOS/actions/workflows/build.yml/badge.svg)](https://github.com/nitishk1-hub/AivonOS/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Models: Apache-2.0](https://img.shields.io/badge/models-Apache--2.0-blue.svg)](MODEL_CARD.md)
-[![Legal: audited](https://img.shields.io/badge/legal-audited-green.svg)](https://github.com/nitishk1-hub/AI_OS/blob/main/crates/aios-core/src/legal.rs)
+[![Legal: audited](https://img.shields.io/badge/legal-audited-green.svg)](https://github.com/nitishk1-hub/AivonOS/blob/main/crates/aivon-core/src/legal.rs)
 
-**[⬇️ Downloads & Releases](https://github.com/nitishk1-hub/AI_OS/releases)** ·
-**[📱 Per-platform branches](https://github.com/nitishk1-hub/AI_OS/branches)** ·
+**[⬇️ Downloads & Releases](https://github.com/nitishk1-hub/AivonOS/releases)** ·
+**[📱 Per-platform branches](https://github.com/nitishk1-hub/AivonOS/branches)** ·
 **[⚖️ Legal policy](#-legal--compliance-hardcoded)**
 
 </div>
 
 ---
 
-## ✨ What makes AIOS different
+## ✨ What makes AivonOS different
 
 | | |
 |---|---|
@@ -31,15 +31,15 @@ with you approving.**
 | 🛠️ **Installs its own software** | `pkg` installs from Kali/Debian repos; growth *ingests* GitHub projects and builds them; both become bus tools the AI uses directly |
 | 🔒 **Security by construction** | Capability-checked syscall bus, jail, seccomp sandbox tiers (probed, never assumed), signed services with approve/rollback, full audit log |
 | 🌱 **Self-growing** | The AI writes Rust organs, health-probes them, hot-registers them, auto-rolls-back failures — and reflects on its journal daily |
-| 🔄 **Self-updating** | `aiosd update` checks the repo, shows you the diff, builds, backs up, installs — **you approve, it executes** |
-| ⚖️ **Legally hardened** | Hardcoded compliance policy (permissive deps only, attribution mandatory, robots.txt always honored, no telemetry) enforced in CI via `aiosd legal` |
+| 🔄 **Self-updating** | `aivond update` checks the repo, shows you the diff, builds, backs up, installs — **you approve, it executes** |
+| ⚖️ **Legally hardened** | Hardcoded compliance policy (permissive deps only, attribution mandatory, robots.txt always honored, no telemetry) enforced in CI via `aivond legal` |
 | 📱 **Standalone everywhere** | Boots as PID 1 on x86_64, ARM64 (Pi), VMs — and Android by boot-image surgery, *not as an app* |
 
 ## 🏗️ Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  aiosd  (the supervisor — runs as PID 1 on bare hardware)   │
+│  aivond  (the supervisor — runs as PID 1 on bare hardware)   │
 │                                                             │
 │  🎭 face (http UI + voice)     🔄 update   ⚖️ legal         │
 │  ┌───────────────────────────────────────────────────────┐  │
@@ -54,7 +54,7 @@ with you approving.**
 │  │  infer · web(robots.txt) · pkg(.deb) · growth ·      │  │
 │  │  android.boot · app.* (ingested/installed software)   │  │
 │  ├───────────────────────────────────────────────────────┤  │
-│  │  host adapter (aios-host-linux / -android)            │  │
+│  │  host adapter (aivon-host-linux / -android)            │  │
 │  │  sandbox tiers · jail · /proc /sys · device policy    │  │
 │  └───────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────┘
@@ -66,14 +66,14 @@ the kernel and the OS survives. That's the design.
 ## 🚀 Quick start (60 seconds)
 
 ```bash
-git clone https://github.com/nitishk1-hub/AI_OS && cd AI_OS
+git clone https://github.com/nitishk1-hub/AivonOS && cd AivonOS
 cargo build --release                          # or grab a prebuilt from Releases
 
-./target/release/aiosd demo                    # ✅ full self-check: sandbox, jail,
+./target/release/aivond demo                    # ✅ full self-check: sandbox, jail,
                                                #    memory, services, policy probes
 ./tools/fetch-model.sh 1.5b                    # download a brain (Apache-2.0 Qwen2.5)
-./target/release/aiosd chat "list the notes folder"   # the AI acts through tools
-./target/release/aiosd face                    # 🎭 open http://127.0.0.1:9811
+./target/release/aivond chat "list the notes folder"   # the AI acts through tools
+./target/release/aivond face                    # 🎭 open http://127.0.0.1:9811
 ```
 
 No model? No problem — the offline planner + tool bus still work, and you
@@ -85,8 +85,8 @@ can wire a remote API instead (next section).
 ```bash
 ./tools/fetch-model.sh 1.5b        # 4+ GiB RAM machines, Pi 4, phones
 ./tools/fetch-model.sh 7b          # 16+ GiB machines (split GGUF, auto-found)
-./target/release/aiosd brain status
-./target/release/aiosd brain ask "hello"
+./target/release/aivond brain status
+./target/release/aivond brain ask "hello"
 ```
 The OS auto-matches model tier to detected RAM (≥16 GiB → 7B, ≥4 GiB → 1.5B…).
 
@@ -101,14 +101,14 @@ kind = "remote"
 priority = 10
 ```
 ```bash
-export AIOS_API_KEY="..."          # env only — keys never touch config or git
-./target/release/aiosd endpoints   # live probe table + chosen route
+export AIVON_API_KEY="..."          # env only — keys never touch config or git
+./target/release/aivond endpoints   # live probe table + chosen route
 ```
 
 ## 🎭 The face (voice-first)
 
 ```bash
-./target/release/aiosd face        # → http://127.0.0.1:9811
+./target/release/aivond face        # → http://127.0.0.1:9811
 ```
 
 A living orb that **speaks answers aloud** (browser TTS) and **listens to
@@ -121,51 +121,51 @@ when an app explicitly needs the screen — face-first by policy.
 
 | command | what it does |
 |---|---|
-| `aiosd demo` | Full boot self-check incl. security probes (must-deny tests) |
-| `aiosd chat "<intent>"` | One agent turn: plan → tools → answer |
-| `aiosd repl` | Interactive agent session |
-| `aiosd brain status / ask "<p>"` | In-process model status / raw generation |
-| `aiosd face` | Visual face server (http + live events + voice) |
-| `aiosd endpoints` | Inference routing table with live liveness |
-| `aiosd tools` | The syscall table (what the AI can do) |
-| `aiosd call <tool> '<json>'` | Direct bus call as `cli` actor |
-| `aiosd audit [n]` | Tail the audit log (every call, allowed or denied) |
-| `aiosd services list / approve / rollback / run` | Signed service lifecycle |
-| `aiosd growth status / propose / ingest` | Self-grown organs + GitHub software ingest |
-| `aiosd pkg ...` | Install software from Kali/Debian repos (see below) |
-| `aiosd update check / apply` | Repo-aware self-update — **you approve** |
-| `aiosd legal` | Hardcoded legal policy + repo distribution audit |
-| `aiosd jarvis [loop\|text]` | Voice loop (whisper STT + piper TTS) |
-| `aiosd serve` | TCP tool bus for external programs (token-gated, read-only) |
-| `aiosd init` | Write etc/config.toml + create var/ tree |
+| `aivond demo` | Full boot self-check incl. security probes (must-deny tests) |
+| `aivond chat "<intent>"` | One agent turn: plan → tools → answer |
+| `aivond repl` | Interactive agent session |
+| `aivond brain status / ask "<p>"` | In-process model status / raw generation |
+| `aivond face` | Visual face server (http + live events + voice) |
+| `aivond endpoints` | Inference routing table with live liveness |
+| `aivond tools` | The syscall table (what the AI can do) |
+| `aivond call <tool> '<json>'` | Direct bus call as `cli` actor |
+| `aivond audit [n]` | Tail the audit log (every call, allowed or denied) |
+| `aivond services list / approve / rollback / run` | Signed service lifecycle |
+| `aivond growth status / propose / ingest` | Self-grown organs + GitHub software ingest |
+| `aivond pkg ...` | Install software from Kali/Debian repos (see below) |
+| `aivond update check / apply` | Repo-aware self-update — **you approve** |
+| `aivond legal` | Hardcoded legal policy + repo distribution audit |
+| `aivond jarvis [loop\|text]` | Voice loop (whisper STT + piper TTS) |
+| `aivond serve` | TCP tool bus for external programs (token-gated, read-only) |
+| `aivond init` | Write etc/config.toml + create var/ tree |
 
 ## 🛠️ Software installation — two native paths
 
 **Binary packages (Kali/Debian repos, no build):**
 ```bash
-aiosd call pkg '{"op":"search","query":"nmap"}'
-aiosd call pkg '{"op":"install","name":"tree"}'     # → app.tree, instantly usable
-aiosd call pkg '{"op":"license","name":"tree"}'     # license reported per install
-aiosd call app.tree '{"argv":[".","-L","1"]}'
+aivond call pkg '{"op":"search","query":"nmap"}'
+aivond call pkg '{"op":"install","name":"tree"}'     # → app.tree, instantly usable
+aivond call pkg '{"op":"license","name":"tree"}'     # license reported per install
+aivond call app.tree '{"argv":[".","-L","1"]}'
 ```
 
 **Source ingest (builds from GitHub, wraps as a tool):**
 ```bash
-aiosd call growth '{"op":"ingest","url":"https://github.com/sharkdp/hexyl","name":"hexyl"}'
-aiosd call app.hexyl '{"argv":["notes/boot.log"]}'
+aivond call growth '{"op":"ingest","url":"https://github.com/sharkdp/hexyl","name":"hexyl"}'
+aivond call app.hexyl '{"argv":["notes/boot.log"]}'
 ```
 
 **Self-grown organs (the AI writes Rust, health-tests, goes live):**
 ```bash
-aiosd call growth '{"op":"propose","name":"wordcount","description":"counts words","source":"...","lang":"rust"}'
+aivond call growth '{"op":"propose","name":"wordcount","description":"counts words","source":"...","lang":"rust"}'
 ```
 
 ## 🌐 Automated browsing (legally hardened)
 
 ```bash
-aiosd call web '{"op":"fetch","url":"https://example.com"}'
-aiosd call web '{"op":"links","url":"https://example.com"}'
-aiosd call web '{"op":"forms","url":"https://example.com"}'
+aivond call web '{"op":"fetch","url":"https://example.com"}'
+aivond call web '{"op":"links","url":"https://example.com"}'
+aivond call web '{"op":"forms","url":"https://example.com"}'
 ```
 robots.txt is **always** enforced — there is no override flag, by design.
 
@@ -175,9 +175,9 @@ robots.txt is **always** enforced — there is no override flag, by design.
 |---|---|---|
 | **x86_64 Linux** | run the binary, systemd service, or PID 1 via initramfs | ✅ proven |
 | **VM / bare metal** | `./tools/vm-boot.sh --ai` → 7B brain + persistent state + face at localhost:9811 | ✅ proven |
-| **Raspberry Pi 3/4/5, CM, Zero** | `./tools/mk-pi-image.sh --fetch-pios && ./tools/mk-pi-image.sh` → `dist/aios-pi.img` → `dd` to SD | ✅ image built & verified |
+| **Raspberry Pi 3/4/5, CM, Zero** | `./tools/mk-pi-image.sh --fetch-pios && ./tools/mk-pi-image.sh` → `dist/aivon-pi.img` → `dd` to SD | ✅ image built & verified |
 | **ARM64 servers/SBCs** | `./tools/vm-boot-arm.sh` (QEMU) or the aarch64 binary | ✅ boot proven |
-| **Android phones** | boot-image surgery: `aiosd call android.boot '{"op":"pack",...}'` keeps the vendor kernel (all drivers), swaps in AIOS — **not an app** | ✅ tool built; per-device bring-up next |
+| **Android phones** | boot-image surgery: `aivond call android.boot '{"op":"pack",...}'` keeps the vendor kernel (all drivers), swaps in AivonOS — **not an app** | ✅ tool built; per-device bring-up next |
 | **Remote-AI mode** | any OpenAI-compatible API, local-first routing | ✅ proven |
 
 Details: [`dist/INSTALL.md`](dist/INSTALL.md) (in each release bundle) and
@@ -186,8 +186,8 @@ Details: [`dist/INSTALL.md`](dist/INSTALL.md) (in each release bundle) and
 ## 🔄 Self-update (AI-managed, human-approved)
 
 ```bash
-aiosd update check          # fetch remote, show new commits + diffstat (read-only)
-aiosd update apply          # shows changes → asks "Apply? [y/N]" → backup → pull → build → verify
+aivond update check          # fetch remote, show new commits + diffstat (read-only)
+aivond update apply          # shows changes → asks "Apply? [y/N]" → backup → pull → build → verify
 ```
 Daily checking is cron-friendly (`update check` never installs anything).
 A failed build leaves the old binary untouched; every apply keeps a
@@ -208,7 +208,7 @@ rollback point in `var/backups/`.
 ## ⚖️ Legal & compliance (hardcoded)
 
 ```bash
-aiosd legal    # prints the policy + audits this repo; CI fails if not distributable
+aivond legal    # prints the policy + audits this repo; CI fails if not distributable
 ```
 
 The policy is **not configurable**: permissive-license dependencies only
@@ -238,15 +238,15 @@ every push; tagging `v*` auto-publishes releases.
 
 ```
 crates/
-  aios-core        pure OS logic: tool bus, capability policy, audit, legal
-  aios-agent       plan-execute loop, scheduler, native runner
-  aios-brain       in-process llama.cpp inference
-  aios-memory      episodic store + hybrid recall
-  aios-services    signed service lifecycle
-  aios-growth      self-growing organs, GitHub ingest, reflection
-  aios-host-linux  Linux driver layer: jail, sandbox, fs, exec, web, pkg
-  aios-host-android Android adapter contracts + boot-image surgery
-  aiosd            the supervisor: config, grants, face, update, CLI
+  aivon-core        pure OS logic: tool bus, capability policy, audit, legal
+  aivon-agent       plan-execute loop, scheduler, native runner
+  aivon-brain       in-process llama.cpp inference
+  aivon-memory      episodic store + hybrid recall
+  aivon-services    signed service lifecycle
+  aivon-growth      self-growing organs, GitHub ingest, reflection
+  aivon-host-linux  Linux driver layer: jail, sandbox, fs, exec, web, pkg
+  aivon-host-android Android adapter contracts + boot-image surgery
+  aivond            the supervisor: config, grants, face, update, CLI
 tools/             vm-boot, vm-boot-arm, mk-pi-image, build-all, fetch-model
 platform/android/  standalone-Android OS design
 ```
@@ -273,6 +273,6 @@ licensing in [MODEL_CARD.md](MODEL_CARD.md); child-safety posture in
 
 <div align="center">
 
-**AIOS — the OS that runs on AI, not the other way around.**
+**AivonOS — the OS that runs on AI, not the other way around.**
 
 </div>

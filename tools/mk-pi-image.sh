@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# mk-pi-image.sh — build a complete AIOS SD-card image for Raspberry Pi 4/5.
+# mk-pi-image.sh — build a complete AivonOS SD-card image for Raspberry Pi 4/5.
 #
-# AIOS boots as the OS itself on the Pi:
-#   Pi firmware -> kernel8.img -> ext4 rootfs -> /init -> aiosd (PID 1)
+# AivonOS boots as the OS itself on the Pi:
+#   Pi firmware -> kernel8.img -> ext4 rootfs -> /init -> aivond (PID 1)
 #
 # Layout (same proven structure as Raspberry Pi OS, minus the OS):
 #   p1  FAT32  256 MiB  firmware + kernel8.img + config.txt + cmdline.txt
-#   p2  ext4     1 GiB  AIOS rootfs (busybox + aiosd + init + etc/ + var/)
+#   p2  ext4     1 GiB  AivonOS rootfs (busybox + aivond + init + etc/ + var/)
 #
 # Inputs (cached under var/vm/pi/ — extracted ONCE from the official
 # Raspberry Pi OS Lite image; see --fetch-pios below):
@@ -17,13 +17,13 @@
 #
 # Usage:
 #   ./tools/mk-pi-image.sh --fetch-pios     # download+extract Pi files (once)
-#   ./tools/mk-pi-image.sh                  # build dist/aios-pi.img
+#   ./tools/mk-pi-image.sh                  # build dist/aivon-pi.img
 #   ./tools/mk-pi-image.sh --smoke-test     # also boot the rootfs tree in QEMU
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PI="${ROOT}/var/vm/pi"
-OUT="${ROOT}/dist/aios-pi.img"
+OUT="${ROOT}/dist/aivon-pi.img"
 SMOKE=0
 FETCH=0
 for arg in "$@"; do
@@ -81,14 +81,14 @@ command -v mkfs.fat >/dev/null || { echo "need mkfs.fat (apt: dosfstools)"; exit
 command -v mcopy >/dev/null || { echo "need mcopy (apt: mtools)"; exit 1; }
 command -v mke2fs >/dev/null || { echo "need mke2fs (apt: e2fsprogs)"; exit 1; }
 
-if [[ ! -f "$ROOT/target/aarch64-unknown-linux-gnu/release/aiosd" ]]; then
-  echo "cross-building aiosd ..."
+if [[ ! -f "$ROOT/target/aarch64-unknown-linux-gnu/release/aivond" ]]; then
+  echo "cross-building aivond ..."
   (
     cd "$ROOT"
     export PATH="$HOME/.cargo/bin:$PATH"
     export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
     export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
-    cargo build --release -p aiosd --target aarch64-unknown-linux-gnu
+    cargo build --release -p aivond --target aarch64-unknown-linux-gnu
   )
 fi
 
@@ -98,11 +98,11 @@ trap 'rm -rf "$WORK"' EXIT
 RT="$WORK/rootfs"
 mkdir -p "$RT"/{bin,etc,lib,lib64,usr/lib,sbin,var/services,var/memory,var/growth,var/apps,notes,proc,sys,dev,tmp}
 
-cp "$ROOT/target/aarch64-unknown-linux-gnu/release/aiosd" "$RT/aiosd"
+cp "$ROOT/target/aarch64-unknown-linux-gnu/release/aivond" "$RT/aivond"
 cp "$ROOT/var/vm/busybox-aarch64" "$RT/bin/busybox"
-chmod +x "$RT/bin/busybox" "$RT/aiosd"
+chmod +x "$RT/bin/busybox" "$RT/aivond"
 
-# glibc runtime for aiosd
+# glibc runtime for aivond
 for lib in libc.so.6 libm.so.6 libgcc_s.so.1 libgomp.so.1 libstdc++.so.6 libpthread.so.0; do
   [[ -e "/usr/aarch64-linux-gnu/lib/$lib" ]] && cp "/usr/aarch64-linux-gnu/lib/$lib" "$RT/usr/lib/"
 done
@@ -133,17 +133,17 @@ mount -t proc none /proc
 mount -t sysfs none /sys
 mount -t devtmpfs none /dev 2>/dev/null
 mount -t tmpfs none /tmp
-# AIOS workspace lives at / on the Pi root partition
+# AivonOS workspace lives at / on the Pi root partition
 echo ""
 echo "======================================================"
-echo "  AIOS standalone boot (Raspberry Pi) — aiosd is PID 1"
+echo "  AivonOS standalone boot (Raspberry Pi) — aivond is PID 1"
 echo "======================================================"
 echo ""
 cd /
-/aiosd demo 2>&1 | tail -25
+/aivond demo 2>&1 | tail -25
 echo ""
 echo "======================================================"
-echo "  AIOS on Pi ready. Face: aiosd face (network up = host browse)"
+echo "  AivonOS on Pi ready. Face: aivond face (network up = host browse)"
 echo "======================================================"
 exec /bin/sh
 EOF
@@ -156,8 +156,8 @@ if [[ "$SMOKE" == "1" ]]; then
   KERNEL_ARM="${ROOT}/var/vm/vmlinuz-arm64"
   timeout 240 qemu-system-aarch64 -M virt -cpu max \
     -kernel "$KERNEL_ARM" -initrd "$WORK/smoke.cpio.gz" \
-    -append "console=ttyAMA0 panic=-1 quiet aios-ci" \
-    -nographic -m 2048 -smp 2 -no-reboot 2>&1 | grep -E "AIOS|sandbox|ok=|Power down|panic" | head -8 || true
+    -append "console=ttyAMA0 panic=-1 quiet aivon-ci" \
+    -nographic -m 2048 -smp 2 -no-reboot 2>&1 | grep -E "AivonOS|sandbox|ok=|Power down|panic" | head -8 || true
 fi
 
 # ---------------------------------------------------------------- assemble image
@@ -179,12 +179,12 @@ done
 for d in "$PI/files"/overlays/*.dtbo; do [[ -f "$d" ]] && mcopy -i "$BOOT_FAT" "$d" "::/overlays/$(basename "$d")"; done
 
 cat > "$WORK/config.txt" <<'EOF'
-# AIOS standalone config — Raspberry Pi 4 / 5 (64-bit)
+# AivonOS standalone config — Raspberry Pi 4 / 5 (64-bit)
 arm_64bit=1
 kernel=kernel8.img
 enable_uart=1
 uart_2ndstage=1
-# AIOS is the OS: rootfs on p2, no Raspberry Pi OS involved
+# AivonOS is the OS: rootfs on p2, no Raspberry Pi OS involved
 dtoverlay=miniart-bt
 EOF
 mcopy -i "$BOOT_FAT" "$WORK/config.txt" "::/config.txt"
@@ -194,7 +194,7 @@ printf 'console=serial0,115200 console=tty1 rw root=/dev/mmcblk0p2 rootwait' > "
 mcopy -i "$BOOT_FAT" "$WORK/cmdline.txt" "::/cmdline.txt"
 
 truncate -s 1073741824 "$ROOTFS_EXT4"   # mke2fs -d needs a pre-sized file
-mke2fs -q -d "$RT" -L AIOSROOT -m 1 "$ROOTFS_EXT4"
+mke2fs -q -d "$RT" -L AivonOSROOT -m 1 "$ROOTFS_EXT4"
 
 # final image: MBR, p1 FAT32 @ 4MiB (256MiB), p2 Linux (rest, 1GiB fs)
 mkdir -p "$ROOT/dist"
@@ -211,13 +211,13 @@ truncate -s 1400M "$IMG"
 dd if="$BOOT_FAT" of="$IMG" bs=512 seek=8192 conv=notrunc status=none
 dd if="$ROOTFS_EXT4" of="$IMG" bs=512 seek=532480 conv=notrunc status=none
 
-( cd "$ROOT/dist" && sha256sum aios-pi.img > aios-pi.img.sha256 )
+( cd "$ROOT/dist" && sha256sum aivon-pi.img > aivon-pi.img.sha256 )
 echo ""
 echo "======================================================"
-echo " AIOS Pi image: $OUT ($(du -h "$IMG" | cut -f1))"
-echo " checksum:      dist/aios-pi.img.sha256"
+echo " AivonOS Pi image: $OUT ($(du -h "$IMG" | cut -f1))"
+echo " checksum:      dist/aivon-pi.img.sha256"
 echo ""
 echo " Flash:  sudo dd if=$OUT of=/dev/sdX bs=4M conv=fsync"
 echo " Boot:   insert card, power Pi, watch serial/HDMI console"
-echo " After:  aiosd endpoints (remote AI), fetch-model.sh (local AI)"
+echo " After:  aivond endpoints (remote AI), fetch-model.sh (local AI)"
 echo "======================================================"
