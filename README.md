@@ -1,205 +1,278 @@
-# AIOS — an agent-first operating system
+<div align="center">
 
-AIOS is a standalone operating system where **the agent is the init
-process**: intents come in, capability-checked syscalls go out. One binary,
-every platform — x86_64 Linux, ARM64 (Raspberry Pi), VMs, and (by design)
-Android phones as a boot-target OS, *not* an app. The OS thinks in its own
-binary (in-process llama.cpp brain, no servers), speaks to remote AI APIs
-as fallback, shows a Jarvis-style living face, updates itself with user
-approval, and carries a hardcoded legal-compliance layer.
+# 🤖 AIOS
 
-- 🌐 Public repo: <https://github.com/nitishk1-hub/AI_OS>
-- 📦 Prebuilt binaries + boot images: [Releases](https://github.com/nitishk1-hub/AI_OS/releases)
-- ⚖️ License: MIT (code) · models: Apache-2.0 (Qwen2.5) · run `aiosd legal`
+### An agent-first operating system — the AI *is* the OS
 
-The long-term plan (Path A → B) is to remove the dependency on
-general-purpose OS conventions by building the entire OS *logic*
-platform-independently, with the host OS reduced to a replaceable driver
-layer.
+**One binary. Every platform. The AI boots as PID 1, thinks in-process,
+shows a living face, installs its own software, and updates itself —
+with you approving.**
 
-## Architecture
+[![build](https://github.com/nitishk1-hub/AI_OS/actions/workflows/build.yml/badge.svg)](https://github.com/nitishk1-hub/AI_OS/actions/workflows/build.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Models: Apache-2.0](https://img.shields.io/badge/models-Apache--2.0-blue.svg)](MODEL_CARD.md)
+[![Legal: audited](https://img.shields.io/badge/legal-audited-green.svg)](https://github.com/nitishk1-hub/AI_OS/blob/main/crates/aios-core/src/legal.rs)
 
-```
-┌────────────────────────────────────────────────────┐
-│ aiosd (supervisor = init)                          │
-│  ├─ agent loop (aios-agent)                        │  intent in
-│  │    endpoints (v3): scheduler probes + routes    │  ──────►
-│  │    model loop → next endpoint → offline planner │
-│  ├─ tool bus (aios-core)  ← single choke point     │
-│  │    capability policy (live RwLock) + audit      │
-│  ├─ syscall table                                  │
-│  │    fs · exec · sys.info · memory (v2)           │
-│  │    svc (v4) · infer (v3)                        │
-│  ├─ services (aios-services): propose→sign→        │
-│  │    approve→run→rollback, own actors/caps        │
-│  └─ host adapter (aios-host-linux)                 │
-│       fs jail · sandbox tiers (v1) · /proc, /sys   │
-└────────────────────────────────────────────────────┘
-```
+**[⬇️ Downloads & Releases](https://github.com/nitishk1-hub/AI_OS/releases)** ·
+**[📱 Per-platform branches](https://github.com/nitishk1-hub/AI_OS/branches)** ·
+**[⚖️ Legal policy](#-legal--compliance-hardcoded)**
 
-- **`crates/aios-core`** — pure OS logic: tool bus, capability policy,
-  audit. Zero platform APIs. Survives a kernel rewrite.
-- **`crates/aios-host-linux`** — the driver layer. Everything that knows
-  about Linux lives here (and `sys_seccomp` numbers, sadly).
-- **`crates/aios-agent`** — plan-execute loop, offline planner, and the
-  **v3 inference scheduler** (endpoint registry, liveness probes,
-  local-first routing, RAM/VRAM telemetry).
-- **`crates/aios-memory`** — v2 episodic store: JSONL + hybrid recall
-  (cosine over embeddings when an embedder is reachable, deterministic
-  keyword scoring as the floor). The chat loop auto-injects top hits.
-- **`crates/aios-services`** — v4 controlled self-modification: services
-  are declarative tool-call plans with their own actors and narrower
-  grants, gated by sign → approve → history → rollback.
-- **`crates/aiosd`** — the daemon: config, grants, IPC, admin CLI.
+</div>
 
-## Sandbox tiers (v1, probed at boot — never assumed)
+---
 
-| tier | what it gives you |
+## ✨ What makes AIOS different
+
+| | |
 |---|---|
-| `namespaced` | unprivileged userns + mountns/netns/ipc/uts + read-only bind mounts of `/usr /bin /lib …` + chroot to jail + seccomp |
-| `seccomp-bpf` | hand-built BPF allowlist (~104 syscalls, `sys_seccomp(217)` — the legacy `prctl` path is a silent no-op on recent kernels), no network syscalls, no `ptrace/mount/clone` |
-| `rlimit` | env_clear + RLIMIT_AS/CPU/NOFILE + timeout only |
+| 🧠 **Thinks in-process** | A real LLM (Qwen2.5 7B/1.5B GGUF) runs *inside* the OS binary via llama.cpp — no Ollama, no server, no Python, no cloud required |
+| 🌐 **Remote-AI fallback** | Small hardware? Point `[[endpoints]]` at any OpenAI-compatible API. Routing is local-first, remote as fallback — one config |
+| 🎭 **Living face** | Jarvis-style orb that speaks, listens, and shows thinking/acting/answer states — voice-first, keyboard is the fallback |
+| 🛠️ **Installs its own software** | `pkg` installs from Kali/Debian repos; growth *ingests* GitHub projects and builds them; both become bus tools the AI uses directly |
+| 🔒 **Security by construction** | Capability-checked syscall bus, jail, seccomp sandbox tiers (probed, never assumed), signed services with approve/rollback, full audit log |
+| 🌱 **Self-growing** | The AI writes Rust organs, health-probes them, hot-registers them, auto-rolls-back failures — and reflects on its journal daily |
+| 🔄 **Self-updating** | `aiosd update` checks the repo, shows you the diff, builds, backs up, installs — **you approve, it executes** |
+| ⚖️ **Legally hardened** | Hardcoded compliance policy (permissive deps only, attribution mandatory, robots.txt always honored, no telemetry) enforced in CI via `aiosd legal` |
+| 📱 **Standalone everywhere** | Boots as PID 1 on x86_64, ARM64 (Pi), VMs — and Android by boot-image surgery, *not as an app* |
 
-This host runs the **seccomp-bpf** tier (Ubuntu's AppArmor restricts
-unprivileged userns; the probe detects it). On top of the tier, every
-exec call is additionally confined by argument heuristics: no `..`, no
-absolute paths outside the jail, no `find -exec`.
+## 🏗️ Architecture
 
-## Security model
-
-- **Per-call capability derivation**: tools declare which capability each
-  call needs *from its arguments*; the bus checks it against the calling
-  actor before dispatch. Grants are ceilings (jail prefix, allowlist
-  subset, timeout/output budgets, per-boolean service/memory rights).
-- **Actors**: `agent` (supervisor), `cli` (admin debug), `ipc`
-  (TCP callers, read-only, token-gated), `service:<name>` (each service
-  gets only what it declared, granted on approval and at boot),
-  `Addon{name}` for runtime-grown organs and ingested apps.
-- **Growth safety**: add-ons run as separate hardened processes
-  (env_clear, rlimits, wall-clock timeout), never in-process; health
-  gates precede registration; consecutive failures trigger automatic
-  rollback to the last known-good build, then quarantine. Ingested
-  GitHub projects build and wrap the same way; python/node pipelines
-  are config-gated (max-Rust policy by default).
-- **No recursive self-modification**: a service may not use the `svc`
-  tool; approving is an admin action, separate from the agent's caps.
-- **Audit**: every call — allowed, denied, grants, service steps — is a
-  JSONL line in `var/audit.jsonl`.
-
-## Quick start
-
-```sh
-cargo build --release
-./target/release/aiosd demo              # full self-check incl. policy probes
-./target/release/aiosd tools             # the syscall table
-./target/release/aiosd chat "list notes" # agent turn (offline planner w/o model)
-
-# the AI: local brain (in-process, no server) or remote API — your choice:
-./tools/fetch-model.sh 1.5b              # download a Qwen2.5 GGUF (Apache-2.0)
-./target/release/aiosd brain ask "hi"    # local, in-process
-./target/release/aiosd endpoints         # show routing: local-first, remote fallback
-# remote: add [[endpoints]] in etc/config.toml + export AIOS_API_KEY=...
-
-# the face (Jarvis-style orb, voice-first, http://127.0.0.1:9811):
-./target/release/aiosd face
-
-# standalone OS in a VM (aiosd = PID 1, no host OS):
-./tools/vm-boot.sh --ai                  # x86_64, 7B brain, persistent state
-./tools/vm-boot-arm.sh --ci              # ARM64 (Pi-class)
-
-# build everything for distribution:
-./tools/build-all.sh                     # -> dist/aios-*/ (binaries + images + docs)
-
-# service lifecycle:
-./target/release/aiosd services list
-./target/release/aiosd approve <name>            # admin gate
-./target/release/aiosd rollback <name>
-
-# updates (AI-managed, user-approved) and compliance:
-./target/release/aiosd update check
-./target/release/aiosd legal                   # hardcoded policy + repo audit
-
-# TCP tool bus (read-only actor, token-gated): set [serve] ipc_token, then
-./target/release/aiosd serve
+```
+┌─────────────────────────────────────────────────────────────┐
+│  aiosd  (the supervisor — runs as PID 1 on bare hardware)   │
+│                                                             │
+│  🎭 face (http UI + voice)     🔄 update   ⚖️ legal         │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │  agent loop ── in-process brain (llama.cpp GGUF)      │  │
+│  │       │        or remote API (local-first routing)    │  │
+│  │       ▼                                               │  │
+│  │  tool bus  ← the ONLY way to touch the system         │  │
+│  │    capability policy + audit log on every call        │  │
+│  ├───────────────────────────────────────────────────────┤  │
+│  │  syscall table:                                      │  │
+│  │  fs · exec(sandboxed) · sys.info · memory · svc ·    │  │
+│  │  infer · web(robots.txt) · pkg(.deb) · growth ·      │  │
+│  │  android.boot · app.* (ingested/installed software)   │  │
+│  ├───────────────────────────────────────────────────────┤  │
+│  │  host adapter (aios-host-linux / -android)            │  │
+│  │  sandbox tiers · jail · /proc /sys · device policy    │  │
+│  └───────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-## Status & what runs where
+Everything above the host adapter is **platform-free pure logic** — swap
+the kernel and the OS survives. That's the design.
 
-| layer | implementation | external deps |
-|---|---|---|
-| v0 tool bus, capabilities, audit | `aios-core` (pure Rust) | none |
-| v1 sandbox tiers (userns+chroot+netns / seccomp-bpf / rlimit, live-probed) | `aios-host-linux` | kernel |
-| v2 memory subsystem (episodes, hybrid recall, auto-injection) | `aios-memory` | optional embedder |
-| v3 inference scheduler (endpoints, probes, local-first routing) | `aios-agent::scheduler` | none |
-| v4 services (propose→sign→approve→run→rollback) | `aios-services` | none |
-| **v5 native brain** — Qwen2.5 GGUF reasoning **inside the daemon binary** | `aios-brain` (llama-cpp-2) | none (no Ollama/server) |
-| **v5 voice** — Jarvis loop: STT → intent → tools → empathetic TTS | `aiosd::jarvis` | whisper.cpp-family venv, piper voices (girl/guy — **user's choice**) |
-| **v6 growth organs** — agent writes Rust, rustc builds, health-probes, hot-registers, auto-heals/rolls back | `aios-growth` | rustc (already needed to build the OS) |
-| **v6 GitHub ingest** — clone → detect → build → `app.<name>` tool + manual into memory | `aios-growth::ingest` | git, cargo |
-| **v6 reflection** — mines the audit journal: lessons, preferences, service candidates | `aios-growth::reflect` | none |
-| Path B microkernel | — | open |
+## 🚀 Quick start (60 seconds)
 
-## Jarvis usage
+```bash
+git clone https://github.com/nitishk1-hub/AI_OS && cd AI_OS
+cargo build --release                          # or grab a prebuilt from Releases
 
-```sh
-./target/release/aiosd voice girl | voice guy   # persona voice — user decides, always
-./target/release/aiosd jarvis                   # one utterance from mic (falls back to text)
-./target/release/aiosd jarvis loop              # continuous voice session
-./target/release/aiosd jarvis text              # same persona/empathy, typed
-./target/release/aiosd jarvis file <a.wav>      # STT an audio file
+./target/release/aiosd demo                    # ✅ full self-check: sandbox, jail,
+                                               #    memory, services, policy probes
+./tools/fetch-model.sh 1.5b                    # download a brain (Apache-2.0 Qwen2.5)
+./target/release/aiosd chat "list the notes folder"   # the AI acts through tools
+./target/release/aiosd face                    # 🎭 open http://127.0.0.1:9811
+```
 
-# native brain without any voice:
-./target/release/aiosd chat "what files are in notes?"   # in-process Qwen2.5 + tool bus
+No model? No problem — the offline planner + tool bus still work, and you
+can wire a remote API instead (next section).
+
+## 🧠 Giving it a brain
+
+**Option A — local, in-process (no network, private):**
+```bash
+./tools/fetch-model.sh 1.5b        # 4+ GiB RAM machines, Pi 4, phones
+./tools/fetch-model.sh 7b          # 16+ GiB machines (split GGUF, auto-found)
 ./target/release/aiosd brain status
+./target/release/aiosd brain ask "hello"
+```
+The OS auto-matches model tier to detected RAM (≥16 GiB → 7B, ≥4 GiB → 1.5B…).
+
+**Option B — remote API (fast hardware requirements, zero):**
+```toml
+# etc/config.toml — any OpenAI-compatible API: Ollama, OpenRouter, vLLM, OpenAI...
+[[endpoints]]
+name = "myserver"
+base_url = "http://192.168.1.50:11434/v1"
+model = "qwen2.5:7b"
+kind = "remote"
+priority = 10
+```
+```bash
+export AIOS_API_KEY="..."          # env only — keys never touch config or git
+./target/release/aiosd endpoints   # live probe table + chosen route
 ```
 
-On a headless host without a capture device, `jarvis` degrades to text mode
-automatically; speech synthesis and STT work whenever an audio endpoint exists.
+## 🎭 The face (voice-first)
 
-## Growth examples
-
-```sh
-# agent (or you) grows a text-stats organ:
-./target/release/aiosd call growth '{"op":"propose","name":"wordcount",...}'   # rustc-built, health-checked, live
-./target/release/aiosd call addon.wordcount '{"text":"eight little words right here"}'
-
-# install real software from GitHub — build + wrap + memorize the manual:
-./target/release/aiosd call growth '{"op":"ingest","url":"https://github.com/sharkdp/hexyl","name":"hexyl"}'
-./target/release/aiosd call app.hexyl '{"argv":["notes/boot.log"]}'   # hex dump, no human install step
-
-# or install binary packages from the Kali/Debian repo (no build needed):
-./target/release/aiosd call pkg '{"op":"search","query":"nmap"}'
-./target/release/aiosd call pkg '{"op":"install","name":"tree"}'      # -> app.tree tool
-./target/release/aiosd call pkg '{"op":"license","name":"tree"}'      # license reported per install
-./target/release/aiosd call app.tree '{"argv":[".","-L","1"]}'
-
-# reflection: daily activity -> lessons/preferences/candidate services
-./target/release/aiosd reflect
+```bash
+./target/release/aiosd face        # → http://127.0.0.1:9811
 ```
 
-## Known limits (documented, not hidden)
+A living orb that **speaks answers aloud** (browser TTS) and **listens to
+you** (mic button) — the OS is designed voice-first; keyboard/mouse are
+the rare fallback. State is expressed visually: 🔵 idle · 🟣 thinking ·
+🟠 acting (tool calls) · 🟢 speaking · 🔴 alert. App panels appear *only*
+when an app explicitly needs the screen — face-first by policy.
 
-- cgroup budgets not applied (unprivileged host has no writable cgroup fs)
-  — rlimits stand in; `RLIMIT_AS` caps per-process memory.
-- In the seccomp tier (no mountns), allowlisted programs can still see
-  host paths; the argument heuristics are policy, not kernel, enforcement.
-  The `namespaced` tier fixes this where the kernel permits userns.
-- `execve` must stay in the syscall allowlist (needed for the initial
-  exec), so a compromised allowlisted binary is the residual trust
-  boundary; v1-of-v2 mitigations: `find -exec` disabled, path checks.
-- Seccomp BPF: x86_64 + aarch64 syscall tables; other arches fall to `rlimit`.
+## 🧰 Command reference
 
-## Standalone-OS targets
+| command | what it does |
+|---|---|
+| `aiosd demo` | Full boot self-check incl. security probes (must-deny tests) |
+| `aiosd chat "<intent>"` | One agent turn: plan → tools → answer |
+| `aiosd repl` | Interactive agent session |
+| `aiosd brain status / ask "<p>"` | In-process model status / raw generation |
+| `aiosd face` | Visual face server (http + live events + voice) |
+| `aiosd endpoints` | Inference routing table with live liveness |
+| `aiosd tools` | The syscall table (what the AI can do) |
+| `aiosd call <tool> '<json>'` | Direct bus call as `cli` actor |
+| `aiosd audit [n]` | Tail the audit log (every call, allowed or denied) |
+| `aiosd services list / approve / rollback / run` | Signed service lifecycle |
+| `aiosd growth status / propose / ingest` | Self-grown organs + GitHub software ingest |
+| `aiosd pkg ...` | Install software from Kali/Debian repos (see below) |
+| `aiosd update check / apply` | Repo-aware self-update — **you approve** |
+| `aiosd legal` | Hardcoded legal policy + repo distribution audit |
+| `aiosd jarvis [loop\|text]` | Voice loop (whisper STT + piper TTS) |
+| `aiosd serve` | TCP tool bus for external programs (token-gated, read-only) |
+| `aiosd init` | Write etc/config.toml + create var/ tree |
 
-| target | how | status |
+## 🛠️ Software installation — two native paths
+
+**Binary packages (Kali/Debian repos, no build):**
+```bash
+aiosd call pkg '{"op":"search","query":"nmap"}'
+aiosd call pkg '{"op":"install","name":"tree"}'     # → app.tree, instantly usable
+aiosd call pkg '{"op":"license","name":"tree"}'     # license reported per install
+aiosd call app.tree '{"argv":[".","-L","1"]}'
+```
+
+**Source ingest (builds from GitHub, wraps as a tool):**
+```bash
+aiosd call growth '{"op":"ingest","url":"https://github.com/sharkdp/hexyl","name":"hexyl"}'
+aiosd call app.hexyl '{"argv":["notes/boot.log"]}'
+```
+
+**Self-grown organs (the AI writes Rust, health-tests, goes live):**
+```bash
+aiosd call growth '{"op":"propose","name":"wordcount","description":"counts words","source":"...","lang":"rust"}'
+```
+
+## 🌐 Automated browsing (legally hardened)
+
+```bash
+aiosd call web '{"op":"fetch","url":"https://example.com"}'
+aiosd call web '{"op":"links","url":"https://example.com"}'
+aiosd call web '{"op":"forms","url":"https://example.com"}'
+```
+robots.txt is **always** enforced — there is no override flag, by design.
+
+## 📱 Standalone OS on every platform
+
+| platform | how | status |
 |---|---|---|
-| x86_64 Linux | run binary, or systemd service, or PID 1 via initramfs | ✅ proven |
-| VM / bare metal | `tools/vm-boot.sh` (QEMU; face via port-forward) | ✅ proven, 7B + persistent disk |
-| ARM64 (Pi 4/5, SBCs) | `tools/vm-boot-arm.sh` (QEMU virt), `tools/mk-pi-image.sh --fetch-pios` → complete SD image (auto-fetches Pi firmware/kernel from official RPiOS, builds FAT+ext4 image) | ✅ boot proven; image built & content-verified |
-| Android | standalone boot-chain design (`platform/android/README.md`); Termux dev shell today | 🟡 design + builder |
-| Remote-AI mode | `[[endpoints]]` (any OpenAI-compatible API), local-first routing | ✅ proven |
+| **x86_64 Linux** | run the binary, systemd service, or PID 1 via initramfs | ✅ proven |
+| **VM / bare metal** | `./tools/vm-boot.sh --ai` → 7B brain + persistent state + face at localhost:9811 | ✅ proven |
+| **Raspberry Pi 3/4/5, CM, Zero** | `./tools/mk-pi-image.sh --fetch-pios && ./tools/mk-pi-image.sh` → `dist/aios-pi.img` → `dd` to SD | ✅ image built & verified |
+| **ARM64 servers/SBCs** | `./tools/vm-boot-arm.sh` (QEMU) or the aarch64 binary | ✅ boot proven |
+| **Android phones** | boot-image surgery: `aiosd call android.boot '{"op":"pack",...}'` keeps the vendor kernel (all drivers), swaps in AIOS — **not an app** | ✅ tool built; per-device bring-up next |
+| **Remote-AI mode** | any OpenAI-compatible API, local-first routing | ✅ proven |
 
-Legal: every distribution must pass `aiosd legal` (hardcoded policy:
-permissive-license deps only, attribution files mandatory, robots.txt
-always honored, no telemetry, AS-IS warranty). Engineering hygiene, not
-legal advice.
+Details: [`dist/INSTALL.md`](dist/INSTALL.md) (in each release bundle) and
+[`platform/android/README.md`](platform/android/README.md).
+
+## 🔄 Self-update (AI-managed, human-approved)
+
+```bash
+aiosd update check          # fetch remote, show new commits + diffstat (read-only)
+aiosd update apply          # shows changes → asks "Apply? [y/N]" → backup → pull → build → verify
+```
+Daily checking is cron-friendly (`update check` never installs anything).
+A failed build leaves the old binary untouched; every apply keeps a
+rollback point in `var/backups/`.
+
+## 🔒 Security model
+
+- **Capability-checked syscall bus** — every tool call derives its required
+  capability *from its arguments*; the bus checks the actor's grants before dispatch.
+- **Jail** — all fs/exec paths confined; `..` and absolute escapes denied (probed in `demo`).
+- **Sandbox tiers, probed at boot, never assumed** — `namespaced` (userns+chroot+seccomp)
+  → `seccomp-bpf` (hand-built BPF allowlist, x86_64 **and aarch64** tables) → `rlimit` floor.
+- **Signed services** — propose → sign → admin approve → run → history → rollback; the agent can never self-approve.
+- **Growth safety** — organs run as hardened child processes; failures auto-rollback, then quarantine.
+- **Audit everything** — every call lands in `var/audit.jsonl`.
+- **IPC** — TCP tool bus is token-gated and read-only by default.
+
+## ⚖️ Legal & compliance (hardcoded)
+
+```bash
+aiosd legal    # prints the policy + audits this repo; CI fails if not distributable
+```
+
+The policy is **not configurable**: permissive-license dependencies only
+(allowlist-audited), attribution files mandatory in every distribution,
+models must be permissively licensed (Qwen2.5 = Apache-2.0), packages are
+runtime-fetched and never redistributed, robots.txt always honored, no
+telemetry/phone-home, AS-IS warranty. Kernels are never bundled —
+operators supply their own (GPL stays with the kernel).
+
+> Engineering-grade hygiene, not legal advice — a lawyer should review
+> before commercial launch.
+
+## 🔧 Build from source
+
+```bash
+cargo build --release                 # the OS
+cargo test --workspace                # all tests
+./tools/build-all.sh                  # full distribution bundle -> dist/
+./tools/vm-boot.sh --ai --ci          # boot-test in a VM, headless
+./tools/vm-boot-arm.sh --ci           # ARM64 boot-test
+```
+
+CI (GitHub Actions) runs tests + legal audit + all four build targets on
+every push; tagging `v*` auto-publishes releases.
+
+## 📁 Repository layout
+
+```
+crates/
+  aios-core        pure OS logic: tool bus, capability policy, audit, legal
+  aios-agent       plan-execute loop, scheduler, native runner
+  aios-brain       in-process llama.cpp inference
+  aios-memory      episodic store + hybrid recall
+  aios-services    signed service lifecycle
+  aios-growth      self-growing organs, GitHub ingest, reflection
+  aios-host-linux  Linux driver layer: jail, sandbox, fs, exec, web, pkg
+  aios-host-android Android adapter contracts + boot-image surgery
+  aiosd            the supervisor: config, grants, face, update, CLI
+tools/             vm-boot, vm-boot-arm, mk-pi-image, build-all, fetch-model
+platform/android/  standalone-Android OS design
+```
+
+## ⚠️ Known limits (documented, not hidden)
+
+- cgroup budgets not applied on unprivileged hosts — rlimits stand in.
+- In the seccomp tier (no mountns), allowlisted programs can still see host
+  paths; argument heuristics are policy, not kernel, enforcement. The
+  `namespaced` tier fixes this where the kernel permits userns.
+- `execve` stays in the syscall allowlist (needed for the initial exec), so
+  a compromised allowlisted binary is the residual trust boundary.
+- Seccomp BPF: x86_64 + aarch64 tables; other arches fall back to rlimit.
+- Android boot surgery handles v0–v2 images; v3/v4 (vendor_boot) flow is
+  the next milestone.
+- `.deb` installs execute no maintainer scripts (data files only) — by design.
+
+## 📄 License
+
+MIT — see [LICENSE](LICENSE). Third-party attributions in
+[THIRD-PARTY-attributions.txt](THIRD-PARTY-attributions.txt); model
+licensing in [MODEL_CARD.md](MODEL_CARD.md); child-safety posture in
+[COPPA_ADDENDUM.md](COPPA_ADDENDUM.md).
+
+<div align="center">
+
+**AIOS — the OS that runs on AI, not the other way around.**
+
+</div>
